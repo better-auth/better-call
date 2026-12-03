@@ -1,5 +1,4 @@
-import type { ZodType } from "zod";
-import { ZodObject, ZodOptional } from "zod";
+import type { ZodObject, ZodOptional, ZodType } from "zod";
 import type { Endpoint, EndpointOptions } from "./endpoint";
 
 export type OpenAPISchemaType =
@@ -120,15 +119,33 @@ function getTypeFromZodType(zodType: ZodType<any>) {
 	}
 }
 
+// `zod` is an optional peer, so this module must not import it at runtime. A zod 4 class's
+// `instanceof` checks the instance's traits, which is what these do.
+function isZodObject(value: unknown): value is ZodObject {
+	return hasZodTrait(value, "ZodObject");
+}
+
+function isZodOptional(value: unknown): value is ZodOptional {
+	return hasZodTrait(value, "ZodOptional");
+}
+
+function hasZodTrait(value: unknown, trait: string): boolean {
+	return (
+		(
+			value as { _zod?: { traits?: Set<string> } } | null | undefined
+		)?._zod?.traits?.has(trait) === true
+	);
+}
+
 function getParameters(options: EndpointOptions) {
 	const parameters: OpenAPIParameter[] = [];
 	if (options.metadata?.openapi?.parameters) {
 		parameters.push(...options.metadata.openapi.parameters);
 		return parameters;
 	}
-	if (options.query instanceof ZodObject) {
+	if (isZodObject(options.query)) {
 		Object.entries(options.query.shape).forEach(([key, value]) => {
-			if (value instanceof ZodObject) {
+			if (isZodObject(value)) {
 				parameters.push({
 					name: key,
 					in: "query",
@@ -153,33 +170,29 @@ function getRequestBody(options: EndpointOptions): any {
 		return options.metadata.openapi.requestBody;
 	}
 	if (!options.body) return undefined;
-	if (
-		options.body instanceof ZodObject ||
-		options.body instanceof ZodOptional
-	) {
+	if (isZodObject(options.body) || isZodOptional(options.body)) {
 		// @ts-expect-error
 		const shape = options.body.shape;
 		if (!shape) return undefined;
 		const properties: Record<string, any> = {};
 		const required: string[] = [];
 		Object.entries(shape).forEach(([key, value]) => {
-			if (value instanceof ZodObject) {
+			if (isZodObject(value)) {
 				properties[key] = {
 					type: getTypeFromZodType(value),
 					description: value.description,
 				};
-				if (!(value instanceof ZodOptional)) {
+				if (!isZodOptional(value)) {
 					required.push(key);
 				}
 			}
 		});
 		return {
-			required:
-				options.body instanceof ZodOptional
-					? false
-					: options.body
-						? true
-						: false,
+			required: isZodOptional(options.body)
+				? false
+				: options.body
+					? true
+					: false,
 			content: {
 				"application/json": {
 					schema: {
