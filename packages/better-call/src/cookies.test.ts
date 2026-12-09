@@ -16,6 +16,50 @@ describe("parseCookies", () => {
 		expect(cookies.get("test")).toBe("test");
 		expect(cookies.get("test2")).toBe("test 2");
 	});
+
+	/**
+	 * @see https://datatracker.ietf.org/doc/html/rfc6265#section-4.1.1
+	 */
+	it("removes double quotes only when they surround the value", () => {
+		const cookies = parseCookies('quoted="abc"; unbalanced="abc; empty=""');
+		expect(cookies.get("quoted")).toBe("abc");
+		expect(cookies.get("unbalanced")).toBe('"abc');
+		expect(cookies.get("empty")).toBe("");
+	});
+
+	/**
+	 * @see https://datatracker.ietf.org/doc/html/rfc6265#section-5.4
+	 */
+	it("keeps the first valid value of a repeated name", () => {
+		expect(parseCookies("a=1; a=2").get("a")).toBe("1");
+		expect(parseCookies("a=\x01; a=2").get("a")).toBe("2");
+	});
+
+	/**
+	 * @see https://datatracker.ietf.org/doc/html/rfc9110#section-5.6.2
+	 */
+	it("skips pairs whose name is not a token", () => {
+		const cookies = parseCookies("\u00a0a=1; b c=2; =3; d=4");
+		expect([...cookies.keys()]).toEqual(["d"]);
+	});
+
+	it("skips values that contain control characters", () => {
+		const cookies = parseCookies("a=1\v; b=2\x00; c=3");
+		expect([...cookies.keys()]).toEqual(["c"]);
+	});
+
+	/**
+	 * @see https://datatracker.ietf.org/doc/html/rfc9110#section-5.6.3
+	 */
+	it("trims only spaces and tabs around names and values", () => {
+		const cookies = parseCookies(" \ta = 1 ;b=2");
+		expect(cookies.get("a")).toBe("1");
+		expect(cookies.get("b")).toBe("2");
+	});
+
+	it("keeps the raw value when it cannot be percent-decoded", () => {
+		expect(parseCookies("a=%E0%A4%A").get("a")).toBe("%E0%A4%A");
+	});
 });
 
 describe("serializeCookie", () => {

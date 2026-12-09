@@ -108,10 +108,42 @@ export const getCookieKey = (key: string, prefix?: CookiePrefixOptions) => {
 };
 
 /**
+ * Cookie-name characters: an RFC 9110 token.
+ *
+ * @see https://datatracker.ietf.org/doc/html/rfc6265#section-4.1.1
+ * @see https://datatracker.ietf.org/doc/html/rfc9110#section-5.6.2
+ */
+const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/** Control characters, which no cookie value may contain. */
+const CONTROL_CHARACTER = /[\x00-\x1F\x7F]/;
+
+/**
+ * Removes spaces and horizontal tabs only. `String.prototype.trim()` also
+ * removes characters such as NBSP and vertical tab, which would let a
+ * malformed name or value pass as a valid one.
+ *
+ * @see https://datatracker.ietf.org/doc/html/rfc9110#section-5.6.3
+ */
+function trimWhitespace(str: string) {
+	let start = 0;
+	let end = str.length;
+	while (start < end && (str[start] === " " || str[start] === "\t")) start++;
+	while (end > start && (str[end - 1] === " " || str[end - 1] === "\t")) end--;
+	return str.slice(start, end);
+}
+
+/**
  * Parse an HTTP Cookie header string and returning an object of all cookie
  * name-value pairs.
  *
- * Inspired by https://github.com/unjs/cookie-es/blob/main/src/cookie/parse.ts
+ * A pair whose name is not a token or whose value contains a control
+ * character is skipped. Surrounding double quotes are removed only when the
+ * value both starts and ends with one. When a name repeats, the first valid
+ * value wins, as in most server cookie parsers.
+ *
+ * @see https://datatracker.ietf.org/doc/html/rfc6265#section-4.2.1
+ * @see https://datatracker.ietf.org/doc/html/rfc6265#section-5.4
  *
  * @param str the string representing a `Cookie` header value
  */
@@ -122,33 +154,23 @@ export function parseCookies(str: string) {
 
 	const cookies: Map<string, string> = new Map();
 
-	let index = 0;
-	while (index < str.length) {
-		const eqIdx = str.indexOf("=", index);
-
+	for (const pair of str.split(";")) {
+		const eqIdx = pair.indexOf("=");
 		if (eqIdx === -1) {
-			break;
-		}
-
-		let endIdx = str.indexOf(";", index);
-
-		if (endIdx === -1) {
-			endIdx = str.length;
-		} else if (endIdx < eqIdx) {
-			index = str.lastIndexOf(";", eqIdx - 1) + 1;
 			continue;
 		}
-
-		const key = str.slice(index, eqIdx).trim();
-		if (!cookies.has(key)) {
-			let val = str.slice(eqIdx + 1, endIdx).trim();
-			if (val.codePointAt(0) === 0x22) {
-				val = val.slice(1, -1);
-			}
-			cookies.set(key, tryDecode(val));
+		const key = trimWhitespace(pair.slice(0, eqIdx));
+		if (cookies.has(key) || !COOKIE_NAME.test(key)) {
+			continue;
 		}
-
-		index = endIdx + 1;
+		let val = trimWhitespace(pair.slice(eqIdx + 1));
+		if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+			val = val.slice(1, -1);
+		}
+		if (CONTROL_CHARACTER.test(val)) {
+			continue;
+		}
+		cookies.set(key, tryDecode(val));
 	}
 
 	return cookies;
