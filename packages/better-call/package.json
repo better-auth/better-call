@@ -66,6 +66,17 @@
 				"default": "./dist/client.cjs"
 			}
 		},
+		"./cookies": {
+			"dev-source": "./src/cookies.ts",
+			"import": {
+				"types": "./dist/cookies.d.mts",
+				"default": "./dist/cookies.mjs"
+			},
+			"require": {
+				"types": "./dist/cookies.d.cts",
+				"default": "./dist/cookies.cjs"
+			}
+		},
 		"./error": {
 			"dev-source": "./src/error.ts",
 			"import": {
