@@ -83,7 +83,8 @@ describe("getCryptoKey", () => {
 		expect(importKey).toHaveBeenCalledTimes(2);
 	});
 
-	it("reuses one key for concurrent imports of the same secret", async () => {
+	it("imports once for concurrent calls with the same secret", async () => {
+		const importKey = vi.spyOn(globalThis.crypto.subtle, "importKey");
 		const secret = "secret-imported-concurrently";
 		const [a, b] = await Promise.all([
 			getCryptoKey(secret),
@@ -91,5 +92,6 @@ describe("getCryptoKey", () => {
 		]);
 
 		expect(b).toBe(a);
+		expect(importKey).toHaveBeenCalledTimes(1);
 	});
 });
