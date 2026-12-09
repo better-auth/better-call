@@ -1,4 +1,4 @@
-import { signCookieValue } from "./crypto";
+import { signCookieValue, verifySignedValue } from "./crypto";
 import { tryDecode } from "./utils";
 
 export type CookiePrefixOptions = "host" | "secure";
@@ -267,3 +267,26 @@ export const serializeSignedCookie = async (
 	value = await signCookieValue(value, secret);
 	return serializeCookieValue(resolveCookie(key, value, opt));
 };
+
+/**
+ * Verifies a signed cookie value against one or more secrets, parsing the
+ * value and its signature once and stopping at the first secret that matches.
+ *
+ * @param signedValue the decoded cookie value, `value.signature`, as returned
+ * by `ctx.getCookie` or `parseCookies`.
+ * @param secrets the secrets to try, in order. Put the current secret first.
+ * @returns `null` when `signedValue` is not a well-formed signed value, `false`
+ * when no secret matches, otherwise the decoded `value` and the `secretIndex`
+ * of the first matching secret. When `secretIndex` is not the index of the
+ * current secret, callers should sign the cookie again with the current secret.
+ * @throws {TypeError} when `secrets` is an empty array.
+ */
+export async function verifySignedCookieValue(
+	signedValue: string,
+	secrets: string | readonly string[],
+): Promise<{ value: string; secretIndex: number } | false | null> {
+	return verifySignedValue(
+		signedValue,
+		typeof secrets === "string" ? [secrets] : secrets,
+	);
+}

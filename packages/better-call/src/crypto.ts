@@ -88,3 +88,34 @@ export const signCookieValue = async (
 	value = encodeURIComponent(value);
 	return value;
 };
+
+/**
+ * Verifies a decoded `value.signature` string against secrets in order,
+ * parsing it once. Returns `null` when it is not a well-formed signed value,
+ * `false` when no secret matches, and the value with the index of the first
+ * matching secret otherwise.
+ */
+export const verifySignedValue = async (
+	signedValue: string,
+	secrets: readonly string[],
+): Promise<{ value: string; secretIndex: number } | false | null> => {
+	if (secrets.length === 0) {
+		throw new TypeError("At least one secret is required to verify a cookie.");
+	}
+	const signatureStartPos = signedValue.lastIndexOf(".");
+	if (signatureStartPos < 1) {
+		return null;
+	}
+	const value = signedValue.substring(0, signatureStartPos);
+	const signature = signedValue.substring(signatureStartPos + 1);
+	if (signature.length !== 44 || !signature.endsWith("=")) {
+		return null;
+	}
+	for (let secretIndex = 0; secretIndex < secrets.length; secretIndex++) {
+		const key = await getCryptoKey(secrets[secretIndex]!);
+		if (await verifySignature(signature, value, key)) {
+			return { value, secretIndex };
+		}
+	}
+	return false;
+};
