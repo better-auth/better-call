@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { parseCookies, serializeCookie } from "./cookies";
+import {
+	parseCookies,
+	serializeCookie,
+	verifySignedCookieValue,
+} from "./cookies";
 import { signCookieValue } from "./crypto";
 import { createEndpoint } from "./endpoint";
 
@@ -372,5 +376,149 @@ describe("set-cookies", () => {
 			},
 		});
 		expect(response2).toBe("test");
+	});
+});
+
+describe("verifySignedCookieValue", () => {
+	const secrets = ["current-secret", "previous-secret", "oldest-secret"];
+	const sign = async (value: string, secret: string) =>
+		decodeURIComponent(await signCookieValue(value, secret));
+
+	it.each(secrets.map((secret, index) => [index, secret] as const))(
+		"returns the index of the matching secret at position %i",
+		async (index, secret) => {
+			const signed = await sign("session-token", secret);
+
+			expect(await verifySignedCookieValue(signed, secrets)).toEqual({
+				value: "session-token",
+				secretIndex: index,
+			});
+		},
+	);
+
+	it("returns the first matching secret when several match", async () => {
+		const signed = await sign("value", "shared-secret");
+
+		expect(
+			await verifySignedCookieValue(signed, [
+				"a",
+				"shared-secret",
+				"shared-secret",
+			]),
+		).toEqual({ value: "value", secretIndex: 1 });
+	});
+
+	it("returns false when no secret matches", async () => {
+		const signed = await sign("value", "unknown-secret");
+
+		expect(await verifySignedCookieValue(signed, secrets)).toBe(false);
+	});
+
+	it("returns false for a tampered value", async () => {
+		const signed = await sign("value", secrets[0]!);
+
+		expect(
+			await verifySignedCookieValue(signed.replace("value", "other"), secrets),
+		).toBe(false);
+	});
+
+	it("returns false for a well-formed signature that is not valid base64", async () => {
+		const signature = `${"!".repeat(43)}=`;
+
+		expect(await verifySignedCookieValue(`value.${signature}`, secrets)).toBe(
+			false,
+		);
+	});
+
+	it.each([
+		["an empty string", ""],
+		["an unsigned value", "plain-value"],
+		["a value without a dot", encodeURIComponent("no-dot")],
+		["a leading dot", ".YWJjZGVmZ2hpamtsbW5vcGdyc3R1dnd4eXowMTIzNDU="],
+		["a short signature", `value.${"a".repeat(7)}=`],
+		["a signature without padding", `value.${"a".repeat(44)}`],
+	])("returns null for %s", async (_name, value) => {
+		expect(await verifySignedCookieValue(value, secrets)).toBeNull();
+	});
+
+	it("treats a string secret as a one-element array", async () => {
+		const signed = await sign("value", "only-secret");
+
+		expect(await verifySignedCookieValue(signed, "only-secret")).toEqual(
+			await verifySignedCookieValue(signed, ["only-secret"]),
+		);
+		expect(await verifySignedCookieValue(signed, "other")).toBe(
+			await verifySignedCookieValue(signed, ["other"]),
+		);
+	});
+
+	it("throws a TypeError for an empty list of secrets", async () => {
+		const signed = await sign("value", "secret");
+
+		await expect(verifySignedCookieValue(signed, [])).rejects.toThrow(
+			TypeError,
+		);
+		await expect(verifySignedCookieValue("malformed", [])).rejects.toThrow(
+			"At least one secret",
+		);
+	});
+
+	it("round-trips values with dots and URL-encoded characters", async () => {
+		const value = "a.b.c=d; e/f?g&h %20 \u00e9";
+		const signed = await sign(value, "secret");
+
+		expect(await verifySignedCookieValue(signed, "secret")).toEqual({
+			value,
+			secretIndex: 0,
+		});
+	});
+
+	it("does not decode the value a second time", async () => {
+		const signed = await sign("a%41", "secret");
+
+		expect(await verifySignedCookieValue(signed, "secret")).toEqual({
+			value: "a%41",
+			secretIndex: 0,
+		});
+	});
+
+	describe("parity with ctx.getSignedCookie", () => {
+		const read = createEndpoint(
+			"/",
+			{ method: "POST", requireHeaders: true },
+			async (c) => c.getSignedCookie("test", "parity-secret"),
+		);
+
+		it.each([
+			["a valid value", async () => signCookieValue("a.b c", "parity-secret")],
+			["another secret", async () => signCookieValue("value", "other-secret")],
+			[
+				"a tampered value",
+				async () =>
+					(await signCookieValue("value", "parity-secret")).replace(
+						"value",
+						"x",
+					),
+			],
+			["an unsigned value", async () => "plain"],
+			["a short signature", async () => `value.${"a".repeat(7)}=`],
+			["a leading dot", async () => `.${"a".repeat(43)}=`],
+			["an undecodable escape", async () => "%E0%A4%A.abc"],
+		])("matches for %s", async (_name, make) => {
+			const cookieValue = await make();
+			const fromContext = await read({
+				headers: { cookie: `test=${cookieValue}` },
+			});
+			const parsed = parseCookies(`test=${cookieValue}`).get("test");
+			const fromHelper = parsed
+				? await verifySignedCookieValue(parsed, "parity-secret")
+				: null;
+
+			expect(
+				fromHelper === false || fromHelper === null
+					? fromHelper
+					: fromHelper.value,
+			).toBe(fromContext);
+		});
 	});
 });

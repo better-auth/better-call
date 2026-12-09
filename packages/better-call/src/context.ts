@@ -6,7 +6,7 @@ import {
 	serializeCookie,
 	serializeSignedCookie,
 } from "./cookies";
-import { getCryptoKey, verifySignature } from "./crypto";
+import { verifySignedValue } from "./crypto";
 import type { EndpointOptions } from "./endpoint";
 import type { Status, statusCodes } from "./error";
 import { APIError, ValidationError } from "./error";
@@ -275,22 +275,8 @@ export const createInternalContext = async (
 			if (!value) {
 				return null;
 			}
-			const signatureStartPos = value.lastIndexOf(".");
-			if (signatureStartPos < 1) {
-				return null;
-			}
-			const signedValue = value.substring(0, signatureStartPos);
-			const signature = value.substring(signatureStartPos + 1);
-			if (signature.length !== 44 || !signature.endsWith("=")) {
-				return null;
-			}
-			const secretKey = await getCryptoKey(secret);
-			const isVerified = await verifySignature(
-				signature,
-				signedValue,
-				secretKey,
-			);
-			return isVerified ? signedValue : false;
+			const result = await verifySignedValue(value, [secret]);
+			return result ? result.value : result;
 		},
 		setCookie: (key: string, value: string, options?: CookieOptions) => {
 			const cookie = serializeCookie(key, value, options);

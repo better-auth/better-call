@@ -19,7 +19,7 @@ const importKey = (secret: BufferSource) =>
 const keyCache = new Map<string, Promise<CryptoKey>>();
 const KEY_CACHE_LIMIT = 64;
 
-export const getCryptoKey = async (secret: string | BufferSource) => {
+const getCryptoKey = async (secret: string | BufferSource) => {
 	if (typeof secret !== "string") {
 		return await importKey(secret);
 	}
@@ -43,25 +43,21 @@ export const getCryptoKey = async (secret: string | BufferSource) => {
 	return await pending;
 };
 
-export const verifySignature = async (
+/**
+ * Decodes a base64 signature, or returns `null` when it is not valid base64.
+ */
+const decodeSignature = (
 	base64Signature: string,
-	value: string,
-	secret: CryptoKey,
-): Promise<boolean> => {
+): Uint8Array<ArrayBuffer> | null => {
 	try {
 		const signatureBinStr = atob(base64Signature);
 		const signature = new Uint8Array(signatureBinStr.length);
 		for (let i = 0, len = signatureBinStr.length; i < len; i++) {
 			signature[i] = signatureBinStr.charCodeAt(i);
 		}
-		return await getWebcryptoSubtle().verify(
-			algorithm,
-			secret,
-			signature,
-			new TextEncoder().encode(value),
-		);
+		return signature;
 	} catch {
-		return false;
+		return null;
 	}
 };
 
@@ -87,4 +83,46 @@ export const signCookieValue = async (
 	value = `${value}.${signature}`;
 	value = encodeURIComponent(value);
 	return value;
+};
+
+/**
+ * Verifies a decoded `value.signature` string against secrets in order,
+ * parsing it once. Returns `null` when it is not a well-formed signed value,
+ * `false` when no secret matches, and the value with the index of the first
+ * matching secret otherwise.
+ */
+export const verifySignedValue = async (
+	signedValue: string,
+	secrets: readonly string[],
+): Promise<{ value: string; secretIndex: number } | false | null> => {
+	if (secrets.length === 0) {
+		throw new TypeError("At least one secret is required to verify a cookie.");
+	}
+	const signatureStartPos = signedValue.lastIndexOf(".");
+	if (signatureStartPos < 1) {
+		return null;
+	}
+	const value = signedValue.substring(0, signatureStartPos);
+	const signature = signedValue.substring(signatureStartPos + 1);
+	if (signature.length !== 44 || !signature.endsWith("=")) {
+		return null;
+	}
+	const signatureBytes = decodeSignature(signature);
+	if (!signatureBytes) {
+		return false;
+	}
+	const valueBytes = new TextEncoder().encode(value);
+	for (let secretIndex = 0; secretIndex < secrets.length; secretIndex++) {
+		const key = await getCryptoKey(secrets[secretIndex]!);
+		const isVerified = await getWebcryptoSubtle().verify(
+			algorithm,
+			key,
+			signatureBytes,
+			valueBytes,
+		);
+		if (isVerified) {
+			return { value, secretIndex };
+		}
+	}
+	return false;
 };
