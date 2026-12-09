@@ -37,22 +37,49 @@ describe("getCryptoKey", () => {
 		expect(importKey).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps working after the cache fills up", async () => {
-		for (let i = 0; i < 40; i++) {
+	it("evicts the least recently used key when the cache is full", async () => {
+		for (let i = 0; i < 64; i++) {
+			await getCryptoKey(`lru-secret-${i}`);
+		}
+		// Promote the oldest entry so the next one becomes the eviction candidate.
+		await getCryptoKey("lru-secret-0");
+		await getCryptoKey("lru-secret-new");
+
+		const importKey = vi.spyOn(globalThis.crypto.subtle, "importKey");
+		await getCryptoKey("lru-secret-0");
+		expect(importKey).toHaveBeenCalledTimes(0);
+
+		await getCryptoKey("lru-secret-1");
+		expect(importKey).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps signing and verifying after the cache fills up", async () => {
+		for (let i = 0; i < 100; i++) {
 			await getCryptoKey(`rotated-secret-${i}`);
 		}
-		const importKey = vi.spyOn(globalThis.crypto.subtle, "importKey");
 		const secret = "secret-after-rotation";
 
 		const signed = await signCookieValue("value", secret);
 		const key = await getCryptoKey(secret);
 
-		expect(importKey).toHaveBeenCalledTimes(1);
 		const signature = decodeURIComponent(signed).split(".")[1]!;
 		expect(await verifySignature(signature, "value", key)).toBe(true);
+	});
 
-		// The early secrets were dropped when the cache filled up.
-		await getCryptoKey("rotated-secret-0");
+	it("does not cache a failed import", async () => {
+		const secret = "secret-whose-import-fails";
+		const importKey = vi
+			.spyOn(globalThis.crypto.subtle, "importKey")
+			.mockRejectedValueOnce(new Error("import failed"));
+
+		await expect(getCryptoKey(secret)).rejects.toThrow("import failed");
+		const key = await getCryptoKey(secret);
+
+		expect(importKey).toHaveBeenCalledTimes(2);
+		const signature = decodeURIComponent(
+			await signCookieValue("value", secret),
+		).split(".")[1]!;
+		expect(await verifySignature(signature, "value", key)).toBe(true);
 		expect(importKey).toHaveBeenCalledTimes(2);
 	});
 

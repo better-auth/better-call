@@ -10,12 +10,18 @@ const importKey = (secret: BufferSource) =>
 
 /**
  * Keys imported from string secrets. Signing or verifying a cookie used to
- * import the same secret every time. The map is cleared when it fills up, so
- * rotated secrets don't pile up. Buffer secrets are not cached because the
- * caller can change their contents.
+ * import the same secret every time. The least recently used key is evicted
+ * once the cache is full, so rotated secrets don't pile up. Buffer secrets are
+ * not cached because the caller can change their contents.
  */
 const keyCache = new Map<string, CryptoKey>();
-const KEY_CACHE_LIMIT = 16;
+const KEY_CACHE_LIMIT = 64;
+
+const touch = (secret: string, key: CryptoKey) => {
+	// Map iterates in insertion order, so re-inserting makes this entry the newest.
+	keyCache.delete(secret);
+	keyCache.set(secret, key);
+};
 
 export const getCryptoKey = async (secret: string | BufferSource) => {
 	if (typeof secret !== "string") {
@@ -23,16 +29,18 @@ export const getCryptoKey = async (secret: string | BufferSource) => {
 	}
 	const cached = keyCache.get(secret);
 	if (cached) {
+		touch(secret, cached);
 		return cached;
 	}
 	const key = await importKey(new TextEncoder().encode(secret));
 	// A concurrent call may have stored the same secret while this one waited.
 	const stored = keyCache.get(secret);
 	if (stored) {
+		touch(secret, stored);
 		return stored;
 	}
 	if (keyCache.size >= KEY_CACHE_LIMIT) {
-		keyCache.clear();
+		keyCache.delete(keyCache.keys().next().value!);
 	}
 	keyCache.set(secret, key);
 	return key;
