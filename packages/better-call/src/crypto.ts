@@ -2,16 +2,45 @@ import { getWebcryptoSubtle } from "@better-auth/utils";
 
 const algorithm = { name: "HMAC", hash: "SHA-256" };
 
+const importKey = (secret: BufferSource) =>
+	getWebcryptoSubtle().importKey("raw", secret, algorithm, false, [
+		"sign",
+		"verify",
+	]);
+
+/**
+ * Keys imported from string secrets. Signing or verifying a cookie used to
+ * import the same secret every time. The cache holds the import promise, so
+ * concurrent calls for the same secret share one import. The least recently
+ * used key is evicted once the cache is full, so rotated secrets don't pile
+ * up, and a failed import is removed so the next call retries. Buffer secrets
+ * are not cached because the caller can change their contents.
+ */
+const keyCache = new Map<string, Promise<CryptoKey>>();
+const KEY_CACHE_LIMIT = 64;
+
 export const getCryptoKey = async (secret: string | BufferSource) => {
-	const secretBuf =
-		typeof secret === "string" ? new TextEncoder().encode(secret) : secret;
-	return await getWebcryptoSubtle().importKey(
-		"raw",
-		secretBuf,
-		algorithm,
-		false,
-		["sign", "verify"],
-	);
+	if (typeof secret !== "string") {
+		return await importKey(secret);
+	}
+	const cached = keyCache.get(secret);
+	if (cached) {
+		// Map iterates in insertion order, so re-inserting makes this entry the newest.
+		keyCache.delete(secret);
+		keyCache.set(secret, cached);
+		return await cached;
+	}
+	const pending = importKey(new TextEncoder().encode(secret));
+	keyCache.set(secret, pending);
+	if (keyCache.size > KEY_CACHE_LIMIT) {
+		keyCache.delete(keyCache.keys().next().value!);
+	}
+	pending.catch(() => {
+		if (keyCache.get(secret) === pending) {
+			keyCache.delete(secret);
+		}
+	});
+	return await pending;
 };
 
 export const verifySignature = async (
