@@ -1229,6 +1229,203 @@ describe("error handling", () => {
 });
 
 describe("onRequest and onResponse callbacks", () => {
+	const okEndpoint = createEndpoint("/", { method: "GET" }, async () => "ok");
+
+	it("reports an onRequest error to onError, skips the endpoint, runs onResponse, and answers empty 500", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const error = new Error("onRequest failed");
+		const endpointSpy = vi.fn(async () => "ok");
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
+		const onError = vi.fn();
+		const onResponse = vi.fn();
+		const request = new Request("http://localhost");
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRequest() {
+					throw error;
+				},
+				onError,
+				onResponse,
+			},
+		);
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(500);
+		expect(await response.text()).toBe("");
+		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error, request);
+		expect(onResponse).toHaveBeenCalledExactlyOnceWith(response, request);
+		log.mockRestore();
+	});
+
+	it("converts an APIError thrown from onRequest to its response", async () => {
+		const endpointSpy = vi.fn(async () => "ok");
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRequest() {
+					throw new APIError("UNAUTHORIZED", { message: "blocked" });
+				},
+			},
+		);
+
+		const response = await router.handler(new Request("http://localhost"));
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({ message: "blocked" });
+		expect(endpointSpy).not.toHaveBeenCalled();
+	});
+
+	it("uses the custom Response returned by onError for an onRequest error", async () => {
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{ endpoint: okEndpoint },
+			{
+				onRequest() {
+					throw new Error("onRequest failed");
+				},
+				onError: () => new Response("handled", { status: 503 }),
+				onResponse,
+			},
+		);
+
+		const response = await router.handler(new Request("http://localhost"));
+		expect(response.status).toBe(503);
+		expect(await response.text()).toBe("handled");
+		expect(onResponse).toHaveBeenCalledExactlyOnceWith(
+			response,
+			expect.any(Request),
+		);
+	});
+
+	it("rejects with an onRequest error when throwError is true", async () => {
+		const error = new Error("onRequest failed");
+		const onError = vi.fn();
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{ endpoint: okEndpoint },
+			{
+				throwError: true,
+				onRequest() {
+					throw error;
+				},
+				onError,
+				onResponse,
+			},
+		);
+
+		await expect(router.handler(new Request("http://localhost"))).rejects.toBe(
+			error,
+		);
+		expect(onError).toHaveBeenCalledOnce();
+		expect(onResponse).not.toHaveBeenCalled();
+	});
+
+	it("reports an onResponse Error to onError once and does not re-run onResponse", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const error = new Error("onResponse failed");
+		const onError = vi.fn();
+		const onResponse = vi.fn(() => {
+			throw error;
+		});
+		const request = new Request("http://localhost");
+		const router = createRouter(
+			{ endpoint: okEndpoint },
+			{ onResponse, onError },
+		);
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(500);
+		expect(await response.text()).toBe("");
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error, request);
+		expect(onResponse).toHaveBeenCalledOnce();
+		log.mockRestore();
+	});
+
+	it("converts an APIError thrown from onResponse and does not re-run onResponse", async () => {
+		const error = new APIError("FORBIDDEN", { message: "denied" });
+		const onError = vi.fn();
+		const onResponse = vi.fn(() => {
+			throw error;
+		});
+		const request = new Request("http://localhost");
+		const router = createRouter(
+			{ endpoint: okEndpoint },
+			{ onResponse, onError },
+		);
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ message: "denied" });
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error, request);
+		expect(onResponse).toHaveBeenCalledOnce();
+	});
+
+	it("reports an onResponse error thrown after an endpoint error", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const endpointError = new Error("endpoint failed");
+		const responseError = new APIError("SERVICE_UNAVAILABLE", {
+			message: "post-process failed",
+		});
+		const endpoint = createEndpoint("/", { method: "GET" }, async () => {
+			throw endpointError;
+		});
+		const onError = vi.fn();
+		const onResponse = vi.fn(() => {
+			throw responseError;
+		});
+		const request = new Request("http://localhost");
+		const router = createRouter({ endpoint }, { onError, onResponse });
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(503);
+		expect(await response.json()).toMatchObject({
+			message: "post-process failed",
+		});
+		expect(onError).toHaveBeenCalledTimes(2);
+		expect(onError).toHaveBeenNthCalledWith(1, endpointError, request);
+		expect(onError).toHaveBeenNthCalledWith(2, responseError, request);
+		expect(onResponse).toHaveBeenCalledOnce();
+		log.mockRestore();
+	});
+
+	it("returns an early onRequest Response without calling the endpoint or onResponse", async () => {
+		const early = new Response("early", { status: 429 });
+		const endpointSpy = vi.fn(async () => "ok");
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{ endpoint },
+			{ onRequest: () => early, onResponse },
+		);
+
+		const response = await router.handler(new Request("http://localhost"));
+		expect(response).toBe(early);
+		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(onResponse).not.toHaveBeenCalled();
+	});
+
+	it("calls onError exactly once for an endpoint error when throwError is true", async () => {
+		const error = new Error("endpoint failed");
+		const onError = vi.fn();
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{
+				endpoint: createEndpoint("/", { method: "GET" }, async () => {
+					throw error;
+				}),
+			},
+			{ throwError: true, onError, onResponse },
+		);
+
+		await expect(router.handler(new Request("http://localhost"))).rejects.toBe(
+			error,
+		);
+		expect(onError).toHaveBeenCalledOnce();
+		expect(onResponse).not.toHaveBeenCalled();
+	});
+
 	it("should pass request to onRequest callback", async () => {
 		const endpoint = createEndpoint(
 			"/",
