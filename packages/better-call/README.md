@@ -626,11 +626,22 @@ const router = createRouter({
 
 **basePath**: The base path for the router. All paths will be relative to this path.
 
-**onError**: The router will call this function if an error occurs in the middleware or the endpoint. This function receives the error as a parameter and can return different types of values:
+**onRequest**: Runs before routing each request.
 
-- If it returns a `Response` object, the router will use it as the HTTP response.
-- If it throws a new error, the router will handle it based on its type (if it's an `APIError`, it will be converted to a response; otherwise, it will be re-thrown).
-- If it returns nothing (void), the router will proceed with default error handling (checking `throwError` setting).
+- Returning a `Response` sends it immediately and skips both route handling and `onResponse`.
+- Returning a `Request` replaces the request passed to route handling, `onResponse`, and `onError`.
+- Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
+
+**onResponse**: Runs before returning a response for endpoint results and for error responses produced from `onRequest`, middleware, or endpoints.
+
+- Returning a `Response` replaces the outgoing response.
+- Throwing an error routes through `onError` and default error handling, and `onResponse` is not called again.
+
+**onError**: The router calls this function when an error is thrown in `onRequest`, middleware, an endpoint, or `onResponse`. This function receives the error and active `Request`, and can handle it in three ways:
+
+- If it returns a `Response` object, the router uses it as the HTTP response.
+- If it throws a new error, the router converts an `APIError` into a response and rethrows any other error.
+- If it returns nothing (`void`), the router proceeds with default error handling (checking `throwError`).
 
 ```ts
 const router = createRouter({
@@ -650,13 +661,13 @@ const router = createRouter({
 });
 ```
 
-**throwError**: If true, the router will throw an error if an error occurs in the middleware or the endpoint. If false (default), the router will handle errors internally. This setting is still relevant even when `onError` is provided, as it determines the behavior when:
+**throwError**: If `true`, the router rethrows errors from `onRequest`, middleware, endpoints, and `onResponse` instead of converting them into HTTP responses. If `false` (default), the router handles errors internally. This setting applies when:
 
 1. No `onError` handler is provided, or
-2. The `onError` handler returns void (doesn't return a Response or throw an error)
+2. The `onError` handler returns `void` (does not return a `Response` or throw an error).
 
-- For `APIError` instances, it will convert them to appropriate HTTP responses.
-- For other errors, it will return a 500 Internal Server Error response.
+- For `APIError` instances, the router converts them to their HTTP responses.
+- For other errors, the router logs `# SERVER_ERROR:` and returns an empty `500 Internal Server Error` response.
 
 ```ts
 const router = createRouter({
@@ -671,13 +682,16 @@ const router = createRouter({
 
 #### Node Adapter
 
-You can use the node adapter to serve the router with node http server.
+You can use the Node adapter to serve the router with `node:http` or mount it as Express or Connect middleware. `toNodeHandler(router.handler)` returns an `(req, res, next?)` handler.
+
+- **Request construction**: `X-Forwarded-Proto` is parsed by taking its first comma-separated value, trimmed and lowercased. It is used only when it is `http` or `https`; otherwise the adapter falls back to the socket's encryption. If building the Fetch `Request` still fails (for example, an invalid `Host` header or a forbidden method such as `TRACE`), the adapter responds with an empty `400 Bad Request`.
+- **Error handling**: If `handler` or response writing rejects (for example, when `throwError: true` or `onError` rethrows a non-`APIError`), the adapter forwards the error to `next(error)` when `next` is a function. Otherwise it logs `# SERVER_ERROR:` and answers with an empty `500 Internal Server Error` if headers have not been sent, or destroys the response if headers were already sent.
 
 ```ts
 import { createRouter } from "better-call";
 import { toNodeHandler } from "better-call/node";
 import { createItem } from "./item";
-import http from "http";
+import http from "node:http";
 
 const router = createRouter({
     createItem
