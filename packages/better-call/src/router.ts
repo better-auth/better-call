@@ -79,14 +79,20 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
-	 * Maximum request body size in bytes for the default JSON / form / text
-	 * parse path (`getBody`).
+	 * Maximum size in bytes for parsed request bodies.
 	 *
-	 * Unset keeps today's unbounded reads. Must be a positive safe integer when
-	 * set. An endpoint `maxBodyBytes` overrides this value when both are set.
+	 * If omitted, request bodies are not size-limited. Must be a positive
+	 * integer when set. An endpoint `maxBodyBytes` overrides this value.
 	 *
-	 * Over-limit bodies return `413` and are not parsed. `disableBody` still
-	 * skips `getBody` entirely.
+	 * Requests larger than the limit return a 413 error. Endpoints with
+	 * `disableBody` skip body parsing, so the limit is not applied.
+	 *
+	 * @example
+	 * ```ts
+	 * const router = createRouter(endpoints, {
+	 * 		maxBodyBytes: 1024 * 1024,
+	 * 	})
+	 * ```
 	 */
 	maxBodyBytes?: number;
 	/**
