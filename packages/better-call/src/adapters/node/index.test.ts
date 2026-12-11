@@ -1,5 +1,5 @@
 import type { Server } from "node:http";
-import { createServer, request as httpRequest } from "node:http";
+import { Agent, createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import supertest from "supertest";
@@ -214,6 +214,79 @@ describe("toNodeHandler on a plain node:http server", () => {
 		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
 		expect((await send(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
+	});
+
+	it("closes the connection after 413 so keep-alive is not stalled", async () => {
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST" },
+			async (ctx) => ctx.body,
+		);
+		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
+		const port = await listen(toNodeHandler(router.handler));
+		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+
+		try {
+			const result = await new Promise<{ status: number; body: string }>(
+				(resolve, reject) => {
+					const req = httpRequest(
+						{
+							host: "127.0.0.1",
+							port,
+							path: "/post",
+							method: "POST",
+							agent,
+							headers: {
+								"content-type": "application/json",
+								"content-length": "100",
+							},
+							timeout: 2000,
+						},
+						(res) => {
+							let body = "";
+							res.setEncoding("utf8");
+							res.on("data", (chunk) => {
+								body += chunk;
+							});
+							res.on("end", () =>
+								resolve({ status: res.statusCode ?? 0, body }),
+							);
+						},
+					);
+					req.on("timeout", () => req.destroy(new Error("no response")));
+					req.on("error", reject);
+					req.write("{");
+				},
+			);
+
+			expect(result.status).toBe(413);
+
+			const followUp = await new Promise<{ status: number }>(
+				(resolve, reject) => {
+					const req = httpRequest(
+						{
+							host: "127.0.0.1",
+							port,
+							path: "/ok",
+							method: "GET",
+							agent,
+							timeout: 2000,
+						},
+						(res) => {
+							res.resume();
+							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+						},
+					);
+					req.on("timeout", () => req.destroy(new Error("no response")));
+					req.on("error", reject);
+					req.end();
+				},
+			);
+			expect(followUp.status).toBe(200);
+			expect(unhandled).not.toHaveBeenCalled();
+		} finally {
+			agent.destroy();
+		}
 	});
 
 	it("destroys the response without ERR_HTTP_HEADERS_SENT if a failure happens after headers were sent", async () => {
