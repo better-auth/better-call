@@ -175,9 +175,9 @@ function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 			req.resume();
 		},
 
-		cancel(reason) {
+		cancel() {
 			cancelled = true;
-			req.destroy(reason);
+			req.pause();
 		},
 	});
 }

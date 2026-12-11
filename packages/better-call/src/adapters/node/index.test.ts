@@ -172,6 +172,50 @@ describe("toNodeHandler on a plain node:http server", () => {
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
+	it("answers 413 for an oversized unfinished upload", async () => {
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST" },
+			async (ctx) => ctx.body,
+		);
+		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
+		const port = await listen(toNodeHandler(router.handler));
+
+		const result = await new Promise<{ status: number; body: string }>(
+			(resolve, reject) => {
+				const req = httpRequest(
+					{
+						host: "127.0.0.1",
+						port,
+						path: "/post",
+						method: "POST",
+						headers: {
+							"content-type": "application/json",
+							"content-length": "100",
+						},
+						timeout: 2000,
+					},
+					(res) => {
+						let body = "";
+						res.setEncoding("utf8");
+						res.on("data", (chunk) => {
+							body += chunk;
+						});
+						res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+					},
+				);
+				req.on("timeout", () => req.destroy(new Error("no response")));
+				req.on("error", reject);
+				req.write("{");
+			},
+		);
+
+		expect(result.status).toBe(413);
+		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
+		expect((await send(port)).status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
+	});
+
 	it("destroys the response without ERR_HTTP_HEADERS_SENT if a failure happens after headers were sent", async () => {
 		const log = vi.spyOn(console, "error").mockImplementation(() => {});
 		let calls = 0;
