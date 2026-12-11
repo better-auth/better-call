@@ -202,6 +202,21 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
+	it("rejects a disturbed body instead of parsing leftover bytes under the cap", async () => {
+		const request = requestOf(
+			streamOf(
+				encoder.encode("                    "),
+				encoder.encode('{"ok":true}'),
+			),
+			{ "Content-Type": "application/json" },
+		);
+		const reader = request.body!.getReader();
+		await reader.read();
+		reader.releaseLock();
+		expect(request.bodyUsed).toBe(true);
+		await expect(getBody(request, undefined, 11)).rejects.toThrow(TypeError);
+	});
+
 	it("returns 413 for a digit Content-Length above MAX_SAFE_INTEGER without reading", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");

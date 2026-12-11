@@ -145,6 +145,11 @@ function cancelBody(body: ReadableStream | null) {
 }
 
 async function readBufferedBody(request: Request, maxBodyBytes?: number) {
+	if (request.bodyUsed) {
+		throw new TypeError(
+			"Failed to read request body: body stream already read",
+		);
+	}
 	if (
 		maxBodyBytes !== undefined &&
 		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
