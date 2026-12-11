@@ -17,7 +17,7 @@ import type { MiddlewareHandler } from "./middleware";
 import type { OpenAPIParameter, OpenAPISchemaType } from "./openapi";
 import type { StandardSchemaV1 } from "./standard-schema";
 import { toResponse } from "./to-response";
-import { isAPIError, tryCatch } from "./utils";
+import { assertMaxBodyBytes, isAPIError, tryCatch } from "./utils";
 
 export interface EndpointBaseOptions {
 	/**
@@ -44,6 +44,17 @@ export interface EndpointBaseOptions {
 	 * If true the body will be undefined
 	 */
 	disableBody?: boolean;
+	/**
+	 * Maximum request body size in bytes for the default JSON / form / text
+	 * parse path (`getBody`).
+	 *
+	 * Unset keeps today's unbounded reads. Must be a positive safe integer when
+	 * set. Endpoint `maxBodyBytes` overrides the router value when both are set.
+	 *
+	 * Over-limit bodies return `413` and are not parsed. `disableBody` still
+	 * skips `getBody` entirely.
+	 */
+	maxBodyBytes?: number;
 	/**
 	 * Endpoint metadata
 	 */
@@ -572,6 +583,7 @@ export function createEndpoint<
 	if (path && /\/{2,}/.test(path)) {
 		throw new BetterCallError("Path cannot contain consecutive slashes");
 	}
+	assertMaxBodyBytes(options.maxBodyBytes);
 	type Context = InputContext<Path, Options>;
 
 	type ResultType<

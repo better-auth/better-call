@@ -1,4 +1,13 @@
-import { APIError } from "./error";
+import { APIError, BetterCallError } from "./error";
+
+export function assertMaxBodyBytes(maxBodyBytes: number | undefined) {
+	if (maxBodyBytes === undefined) {
+		return;
+	}
+	if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+		throw new BetterCallError("maxBodyBytes must be a positive safe integer");
+	}
+}
 
 export function isAPIError(error: any): error is APIError {
 	return error instanceof APIError || error?.name === "APIError";
