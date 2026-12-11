@@ -202,6 +202,27 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
+	it("returns 413 for a digit Content-Length above MAX_SAFE_INTEGER without reading", async () => {
+		const pull = vi.fn(() => {
+			throw new Error("body should not be read");
+		});
+		const cancel = vi.fn();
+		await expectAPIError(
+			getBody(
+				requestOf(new ReadableStream({ pull, cancel }), {
+					"Content-Type": "application/json",
+					"Content-Length": "9007199254740993",
+				}),
+				undefined,
+				10,
+			),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
+		expect(pull).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalled();
+	});
+
 	it("returns 413 when the stream exceeds the cap without Content-Length", async () => {
 		await expectAPIError(
 			getBody(
@@ -279,6 +300,7 @@ describe("maxBodyBytes router wiring", () => {
 			method: "POST";
 			disableBody?: boolean;
 			maxBodyBytes?: number;
+			cloneRequest?: boolean;
 		} = { method: "POST" },
 		handler: (c: { body: unknown }) => unknown = (c) => c.body,
 	) => createEndpoint("/post", options, async (c) => handler(c));
@@ -295,6 +317,28 @@ describe("maxBodyBytes router wiring", () => {
 		);
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ name: "test" });
+	});
+
+	it("returns 413 from Content-Length over a router cap with cloneRequest", async () => {
+		const router = createRouter(
+			{
+				endpoint: postEndpoint({
+					method: "POST",
+					cloneRequest: true,
+				}),
+			},
+			{ maxBodyBytes: 10 },
+		);
+		const response = await router.handler(
+			requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
+				"Content-Type": "application/json",
+				"Content-Length": "100",
+			}),
+		);
+		expect(response.status).toBe(413);
+		expect(await response.json()).toMatchObject({
+			code: "PAYLOAD_TOO_LARGE",
+		});
 	});
 
 	it("returns 413 from Content-Length over a router cap", async () => {
