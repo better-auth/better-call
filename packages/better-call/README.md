@@ -289,13 +289,13 @@ const uploadFile = createEndpoint("/upload", {
 
 > **Note:** The validation is case-insensitive and handles charset parameters automatically (e.g., `application/json; charset=utf-8` will match `application/json`).
 
-#### Max Body Bytes
+#### Max Body Size
 
-You can cap how many bytes `getBody` will buffer for the default JSON / form / text parse path using `maxBodyBytes`. Unset keeps today's unbounded reads. When set, it must be a positive safe integer; invalid values throw at `createEndpoint` / `createRouter`.
+You can limit the size of parsed request bodies with `maxBodyBytes`. This can be configured at both the router level and the endpoint level, with endpoint-level configuration taking precedence.
 
-If `Content-Length` is a valid integer greater than the cap, the request returns `413` without reading the body. Otherwise the stream is read with a running total and returns `413` as soon as it exceeds the cap. Empty JSON is still `400 Invalid JSON`, not `undefined`. `disableBody` still skips parsing entirely.
+If omitted, request bodies are not size-limited. When set, it must be a positive integer. Requests larger than the limit return a `413 Payload Too Large` error.
 
-Endpoint `maxBodyBytes` overrides the router value when both are set.
+**Router-level configuration:**
 
 ```ts
 const router = createRouter({
@@ -303,7 +303,11 @@ const router = createRouter({
 }, {
     maxBodyBytes: 1024 * 1024,
 })
+```
 
+**Endpoint-level configuration:**
+
+```ts
 const createItem = createEndpoint("/item", {
     method: "POST",
     maxBodyBytes: 64 * 1024,
@@ -311,7 +315,11 @@ const createItem = createEndpoint("/item", {
         id: z.string(),
     }),
 }, async (ctx) => {
-    return { item: { id: ctx.body.id } }
+    return {
+        item: {
+            id: ctx.body.id
+        }
+    }
 })
 ```
 

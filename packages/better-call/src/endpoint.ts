@@ -45,14 +45,13 @@ export interface EndpointBaseOptions {
 	 */
 	disableBody?: boolean;
 	/**
-	 * Maximum request body size in bytes for the default JSON / form / text
-	 * parse path (`getBody`).
+	 * Maximum size in bytes for parsed request bodies.
 	 *
-	 * Unset keeps today's unbounded reads. Must be a positive safe integer when
-	 * set. Endpoint `maxBodyBytes` overrides the router value when both are set.
+	 * If omitted, request bodies are not size-limited. Must be a positive
+	 * integer when set. Overrides the router `maxBodyBytes` when both are set.
 	 *
-	 * Over-limit bodies return `413` and are not parsed. `disableBody` still
-	 * skips `getBody` entirely.
+	 * Requests larger than the limit return a 413 error. Has no effect when
+	 * `disableBody` is true.
 	 */
 	maxBodyBytes?: number;
 	/**
