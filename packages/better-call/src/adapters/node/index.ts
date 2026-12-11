@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Router } from "../../router.js";
-import { getRequest, setResponse } from "./request";
+import { getRequest, kNodeBodyCancelled, setResponse } from "./request";
 
 const getProtocol = (req: IncomingMessage): "http" | "https" => {
 	const raw = req.headers["x-forwarded-proto"];
@@ -31,7 +31,23 @@ export function toNodeHandler(handler: Router["handler"]) {
 		}
 		try {
 			const response = await handler(request);
-			return await setResponse(res, response);
+			if (kNodeBodyCancelled in req) {
+				res.setHeader("Connection", "close");
+			}
+			await setResponse(res, response);
+			if (kNodeBodyCancelled in req) {
+				const destroy = () => {
+					if (!req.destroyed) {
+						req.destroy();
+					}
+				};
+				if (res.writableFinished) {
+					destroy();
+				} else {
+					res.once("finish", destroy);
+				}
+			}
+			return;
 		} catch (error) {
 			if (typeof next === "function") {
 				next(error);
