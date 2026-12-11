@@ -123,41 +123,34 @@ function payloadTooLarge(maxBodyBytes: number) {
 	});
 }
 
-function parseContentLength(value: string | null): number | undefined {
+function contentLengthExceedsMax(
+	value: string | null,
+	maxBodyBytes: number,
+): boolean {
 	if (value === null) {
-		return undefined;
+		return false;
 	}
 	const trimmed = value.trim();
 	if (!/^\d+$/.test(trimmed)) {
-		return undefined;
+		return false;
 	}
-	const length = Number(trimmed);
-	if (!Number.isSafeInteger(length)) {
-		return undefined;
-	}
-	return length;
+	return BigInt(trimmed) > BigInt(maxBodyBytes);
 }
 
-async function cancelBody(body: ReadableStream | null) {
+function cancelBody(body: ReadableStream | null) {
 	if (!body) {
 		return;
 	}
-	try {
-		await body.cancel();
-	} catch {
-		// already locked or cancelled
-	}
+	void body.cancel().catch(() => {});
 }
 
 async function readBufferedBody(request: Request, maxBodyBytes?: number) {
-	if (maxBodyBytes !== undefined) {
-		const contentLength = parseContentLength(
-			request.headers.get("content-length"),
-		);
-		if (contentLength !== undefined && contentLength > maxBodyBytes) {
-			await cancelBody(request.body);
-			throw payloadTooLarge(maxBodyBytes);
-		}
+	if (
+		maxBodyBytes !== undefined &&
+		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
+	) {
+		cancelBody(request.body);
+		throw payloadTooLarge(maxBodyBytes);
 	}
 
 	const body = request.body;
@@ -180,7 +173,7 @@ async function readBufferedBody(request: Request, maxBodyBytes?: number) {
 			const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
 			total += chunk.byteLength;
 			if (maxBodyBytes !== undefined && total > maxBodyBytes) {
-				await reader.cancel().catch(() => {});
+				void reader.cancel().catch(() => {});
 				throw payloadTooLarge(maxBodyBytes);
 			}
 			chunks.push(chunk);
