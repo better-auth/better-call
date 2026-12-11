@@ -9,7 +9,7 @@ import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
 import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
-import { getBody, isAPIError, isRequest } from "./utils";
+import { assertMaxBodyBytes, getBody, isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
 	/**
@@ -79,6 +79,17 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
+	 * Maximum request body size in bytes for the default JSON / form / text
+	 * parse path (`getBody`).
+	 *
+	 * Unset keeps today's unbounded reads. Must be a positive safe integer when
+	 * set. An endpoint `maxBodyBytes` overrides this value when both are set.
+	 *
+	 * Over-limit bodies return `413` and are not parsed. `disableBody` still
+	 * skips `getBody` entirely.
+	 */
+	maxBodyBytes?: number;
+	/**
 	 * Skip trailing slashes
 	 *
 	 * @default false
@@ -135,6 +146,7 @@ export const createRouter = <
 	endpoints: E,
 	config?: Config,
 ) => {
+	assertMaxBodyBytes(config?.maxBodyBytes);
 	if (!config?.openapi?.disabled) {
 		const openapi = {
 			path: "/api/reference",
@@ -281,6 +293,7 @@ export const createRouter = <
 		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
 		const allowedMediaTypes =
 			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
+		const maxBodyBytes = handler.options.maxBodyBytes ?? config?.maxBodyBytes;
 		const context = {
 			path,
 			method: request.method as "GET",
@@ -292,6 +305,7 @@ export const createRouter = <
 				: await getBody(
 						handler.options.cloneRequest ? request.clone() : request,
 						allowedMediaTypes,
+						maxBodyBytes,
 					),
 			query,
 			_flag: "router" as const,
