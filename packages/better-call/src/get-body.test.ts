@@ -252,6 +252,21 @@ describe("maxBodyBytes", () => {
 		);
 	});
 
+	it("returns 413 when Content-Length is under the cap but the stream is over", async () => {
+		await expectAPIError(
+			getBody(
+				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
+					"Content-Type": "application/json",
+					"Content-Length": "5",
+				}),
+				undefined,
+				10,
+			),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
+	});
+
 	it("returns 415 for a disallowed Content-Type before applying the byte cap", async () => {
 		await expectAPIError(
 			getBody(
