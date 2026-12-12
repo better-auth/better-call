@@ -9,6 +9,8 @@ type NodeRequestWithBody = IncomingMessage & {
 	body?: unknown;
 };
 
+export const kNodeBodyCancelled = Symbol.for("better-call:node-body-cancelled");
+
 const getFirstHeaderValue = (
 	header: IncomingHttpHeaders[string],
 ): string | undefined => {
@@ -175,9 +177,13 @@ function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 			req.resume();
 		},
 
-		cancel(reason) {
+		cancel() {
 			cancelled = true;
-			req.destroy(reason);
+			req.pause();
+			Object.defineProperty(req, kNodeBodyCancelled, {
+				value: true,
+				configurable: true,
+			});
 		},
 	});
 }

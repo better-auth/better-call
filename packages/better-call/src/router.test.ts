@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRequest } from "./adapters/node/request";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
-import { APIError } from "./error";
+import { APIError, BetterCallError } from "./error";
 import { createMiddleware } from "./middleware";
 import { createRouter } from "./router";
 import { toResponse } from "./to-response";
@@ -1224,6 +1224,83 @@ describe("error handling", () => {
 
 			const response = await router.handler(request);
 			expect(response.status).toBe(200);
+		});
+	});
+
+	describe("maxBodyBytes", () => {
+		it("parses JSON under the router cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "test" }),
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ name: "test" });
+		});
+
+		it("returns 413 when the body exceeds the router cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "abcdefghij" }),
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("lets endpoint maxBodyBytes override the router cap", async () => {
+			const payload = JSON.stringify({ name: "abcdefghij" });
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					maxBodyBytes: new TextEncoder().encode(payload).byteLength,
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ name: "abcdefghij" });
+		});
+
+		it("throws on invalid router maxBodyBytes", () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async () => null,
+			);
+			expect(() =>
+				createRouter({ endpoint }, { maxBodyBytes: 0 }),
+			).toThrowError(BetterCallError);
 		});
 	});
 });

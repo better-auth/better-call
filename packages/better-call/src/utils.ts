@@ -1,8 +1,22 @@
-import { APIError } from "./error";
+import { APIError, BetterCallError } from "./error";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
-export async function getBody(request: Request, allowedMediaTypes?: string[]) {
+export function assertMaxBodyBytes(maxBodyBytes: number | undefined) {
+	if (maxBodyBytes === undefined) {
+		return;
+	}
+	if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+		throw new BetterCallError("maxBodyBytes must be a positive safe integer");
+	}
+}
+
+export async function getBody(
+	request: Request,
+	allowedMediaTypes?: string[],
+	maxBodyBytes?: number,
+) {
+	assertMaxBodyBytes(maxBodyBytes);
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
 
@@ -42,63 +56,200 @@ export async function getBody(request: Request, allowedMediaTypes?: string[]) {
 		}
 	}
 
-	if (jsonContentTypeRegex.test(normalizedContentType)) {
-		try {
-			return await request.json();
-		} catch (e) {
-			if (e instanceof SyntaxError) {
-				throw new APIError(400, {
-					message: "Invalid JSON in request body",
-					code: "BAD_REQUEST",
-				});
-			}
-			throw e;
-		}
-	}
-
-	if (normalizedContentType.includes("application/x-www-form-urlencoded")) {
-		const formData = await request.formData();
-		const result: Record<string, string> = {};
-		formData.forEach((value, key) => {
-			result[key] = value.toString();
-		});
-		return result;
-	}
-
-	if (normalizedContentType.includes("multipart/form-data")) {
-		const formData = await request.formData();
-		const result: Record<string, any> = {};
-		formData.forEach((value, key) => {
-			result[key] = value;
-		});
-		return result;
-	}
-
-	if (normalizedContentType.includes("text/plain")) {
-		return await request.text();
-	}
-
-	if (normalizedContentType.includes("application/octet-stream")) {
-		return await request.arrayBuffer();
-	}
-
-	if (
+	const isJson = jsonContentTypeRegex.test(normalizedContentType);
+	const isFormUrlEncoded = normalizedContentType.includes(
+		"application/x-www-form-urlencoded",
+	);
+	const isMultipart = normalizedContentType.includes("multipart/form-data");
+	const isText = normalizedContentType.includes("text/plain");
+	const isOctetStream = normalizedContentType.includes(
+		"application/octet-stream",
+	);
+	const isBlob =
 		normalizedContentType.includes("application/pdf") ||
 		normalizedContentType.includes("image/") ||
-		normalizedContentType.includes("video/")
-	) {
-		const blob = await request.blob();
-		return blob;
-	}
+		normalizedContentType.includes("video/");
+	const isBufferedBody =
+		isJson ||
+		isFormUrlEncoded ||
+		isMultipart ||
+		isText ||
+		isOctetStream ||
+		isBlob;
 
 	if (
-		normalizedContentType.includes("application/stream") ||
-		request.body instanceof ReadableStream
+		!isBufferedBody &&
+		(normalizedContentType.includes("application/stream") ||
+			request.body instanceof ReadableStream)
 	) {
 		return request.body;
 	}
 
-	return await request.text();
+	const bytes = await readBufferedBody(request, maxBodyBytes);
+
+	if (isJson) {
+		return parseJsonBody(bytes);
+	}
+
+	if (isFormUrlEncoded) {
+		return parseUrlEncodedBody(bytes);
+	}
+
+	if (isMultipart) {
+		return await parseMultipartBody(bytes, contentType);
+	}
+
+	if (isText) {
+		return decodeUtf8(bytes);
+	}
+
+	if (isOctetStream) {
+		return toArrayBuffer(bytes);
+	}
+
+	if (isBlob) {
+		return new Blob([toArrayBuffer(bytes)], {
+			type: contentType || "application/octet-stream",
+		});
+	}
+
+	return decodeUtf8(bytes);
+}
+
+function payloadTooLarge(maxBodyBytes: number) {
+	return new APIError(413, {
+		message: `Request body exceeds the ${maxBodyBytes} byte limit`,
+		code: "PAYLOAD_TOO_LARGE",
+	});
+}
+
+function contentLengthExceedsMax(
+	value: string | null,
+	maxBodyBytes: number,
+): boolean {
+	if (value === null) {
+		return false;
+	}
+	const trimmed = value.trim();
+	if (!/^\d+$/.test(trimmed)) {
+		return false;
+	}
+	return BigInt(trimmed) > BigInt(maxBodyBytes);
+}
+
+function cancelBody(body: ReadableStream | null) {
+	if (!body) {
+		return;
+	}
+	void body.cancel().catch(() => {});
+}
+
+async function readBufferedBody(request: Request, maxBodyBytes?: number) {
+	if (request.bodyUsed) {
+		throw new TypeError(
+			"Failed to read request body: body stream already read",
+		);
+	}
+	if (
+		maxBodyBytes !== undefined &&
+		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
+	) {
+		cancelBody(request.body);
+		throw payloadTooLarge(maxBodyBytes);
+	}
+
+	const body = request.body;
+	if (!body) {
+		return new Uint8Array(0);
+	}
+
+	const reader = body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) {
+				break;
+			}
+			if (!value) {
+				continue;
+			}
+			const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+			total += chunk.byteLength;
+			if (maxBodyBytes !== undefined && total > maxBodyBytes) {
+				void reader.cancel().catch(() => {});
+				throw payloadTooLarge(maxBodyBytes);
+			}
+			chunks.push(chunk);
+		}
+	} finally {
+		try {
+			reader.releaseLock();
+		} catch {
+			// cancelled
+		}
+	}
+
+	if (chunks.length === 0) {
+		return new Uint8Array(0);
+	}
+	if (chunks.length === 1) {
+		return chunks[0]!;
+	}
+	const bytes = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+	const copy = new Uint8Array(bytes.byteLength);
+	copy.set(bytes);
+	return copy.buffer;
+}
+
+function decodeUtf8(bytes: Uint8Array) {
+	return new TextDecoder().decode(bytes);
+}
+
+function parseJsonBody(bytes: Uint8Array) {
+	try {
+		return JSON.parse(decodeUtf8(bytes));
+	} catch (e) {
+		if (e instanceof SyntaxError) {
+			throw new APIError(400, {
+				message: "Invalid JSON in request body",
+				code: "BAD_REQUEST",
+			});
+		}
+		throw e;
+	}
+}
+
+function parseUrlEncodedBody(bytes: Uint8Array) {
+	const formData = new URLSearchParams(decodeUtf8(bytes));
+	const result: Record<string, string> = {};
+	formData.forEach((value, key) => {
+		result[key] = value;
+	});
+	return result;
+}
+
+async function parseMultipartBody(bytes: Uint8Array, contentType: string) {
+	const formData = await new Response(toArrayBuffer(bytes), {
+		headers: {
+			"content-type": contentType,
+		},
+	}).formData();
+	const result: Record<string, any> = {};
+	formData.forEach((value, key) => {
+		result[key] = value;
+	});
+	return result;
 }
 
 export function isAPIError(error: any): error is APIError {
