@@ -200,6 +200,21 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
+	it("rejects a disturbed unparsed stream instead of wrapping leftover bytes under the cap", async () => {
+		const request = requestOf(
+			streamOf(
+				encoder.encode("                    "),
+				encoder.encode("<xml/>"),
+			),
+			{ "Content-Type": "application/xml" },
+		);
+		const reader = request.body!.getReader();
+		await reader.read();
+		reader.releaseLock();
+		expect(request.bodyUsed).toBe(true);
+		await expect(getBody(request, undefined, 6)).rejects.toThrow(TypeError);
+	});
+
 	it("rejects a disturbed body instead of parsing leftover bytes under the cap", async () => {
 		const request = requestOf(
 			streamOf(
