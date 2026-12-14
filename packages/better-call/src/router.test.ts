@@ -1302,6 +1302,100 @@ describe("error handling", () => {
 				createRouter({ endpoint }, { maxBodyBytes: 0 }),
 			).toThrowError(BetterCallError);
 		});
+
+		it("returns 413 from Content-Length over the cap with cloneRequest", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					cloneRequest: true,
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"Content-Length": "100",
+					},
+					body: JSON.stringify({ name: "abcdefghij" }),
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("returns 413 when a stream exceeds the cap without Content-Length", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "abcdefghij" }),
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+		});
+
+		it("allows a body equal to the cap", async () => {
+			const payload = JSON.stringify({ a: 1 });
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter(
+				{ endpoint },
+				{ maxBodyBytes: new TextEncoder().encode(payload).byteLength },
+			);
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ a: 1 });
+		});
+
+		it("skips body parsing when disableBody is set even if the body is huge", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					disableBody: true,
+					maxBodyBytes: 10,
+				},
+				async (c) => ({ hasBody: c.body !== undefined }),
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"Content-Length": "9999",
+					},
+					body: "x".repeat(100),
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ hasBody: false });
+		});
 	});
 });
 

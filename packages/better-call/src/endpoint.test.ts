@@ -99,6 +99,19 @@ describe("validation", (it) => {
 		expect(response.name).toBe("test-validated");
 	});
 
+	it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+		"should throw BetterCallError for invalid maxBodyBytes %s",
+		(maxBodyBytes) => {
+			expect(() =>
+				createEndpoint(
+					"/post",
+					{ method: "POST", maxBodyBytes },
+					async () => null,
+				),
+			).toThrowError(BetterCallError);
+		},
+	);
+
 	it("should throw BetterCallError if body is not allowed with GET or HEAD", async () => {
 		expect(() =>
 			createEndpoint(

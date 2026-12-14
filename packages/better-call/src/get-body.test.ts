@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createEndpoint } from "./endpoint";
-import { APIError, BetterCallError } from "./error";
-import { createRouter } from "./router";
 import { parseBody } from "./body";
+import { APIError } from "./error";
 
 const encoder = new TextEncoder();
 
@@ -254,13 +252,12 @@ describe("maxBodyBytes", () => {
 
 	it("returns 413 when Content-Length is under the cap but the stream is over", async () => {
 		await expectAPIError(
-			getBody(
+			parseBody(
 				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
 					"Content-Type": "application/json",
 					"Content-Length": "5",
 				}),
-				undefined,
-				10,
+				{ maxBodyBytes: 10 },
 			),
 			413,
 			"PAYLOAD_TOO_LARGE",
@@ -318,172 +315,4 @@ describe("maxBodyBytes", () => {
 			expect(error.body?.message).toContain("10");
 		}
 	});
-});
-
-describe("maxBodyBytes router wiring", () => {
-	const postEndpoint = (
-		options: {
-			method: "POST";
-			disableBody?: boolean;
-			maxBodyBytes?: number;
-			cloneRequest?: boolean;
-		} = { method: "POST" },
-		handler: (c: { body: unknown }) => unknown = (c) => c.body,
-	) => createEndpoint("/post", options, async (c) => handler(c));
-
-	it("parses JSON under a router cap", async () => {
-		const router = createRouter(
-			{ endpoint: postEndpoint() },
-			{ maxBodyBytes: 1024 },
-		);
-		const response = await router.handler(
-			requestOf(JSON.stringify({ name: "test" }), {
-				"Content-Type": "application/json",
-			}),
-		);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ name: "test" });
-	});
-
-	it("returns 413 from Content-Length over a router cap with cloneRequest", async () => {
-		const router = createRouter(
-			{
-				endpoint: postEndpoint({
-					method: "POST",
-					cloneRequest: true,
-				}),
-			},
-			{ maxBodyBytes: 10 },
-		);
-		const response = await router.handler(
-			requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
-				"Content-Type": "application/json",
-				"Content-Length": "100",
-			}),
-		);
-		expect(response.status).toBe(413);
-		expect(await response.json()).toMatchObject({
-			code: "PAYLOAD_TOO_LARGE",
-		});
-	});
-
-	it("returns 413 from Content-Length over a router cap", async () => {
-		const router = createRouter(
-			{ endpoint: postEndpoint() },
-			{ maxBodyBytes: 10 },
-		);
-		const response = await router.handler(
-			requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
-				"Content-Type": "application/json",
-				"Content-Length": "100",
-			}),
-		);
-		expect(response.status).toBe(413);
-		expect(await response.json()).toMatchObject({
-			code: "PAYLOAD_TOO_LARGE",
-		});
-	});
-
-	it("returns 413 when a stream exceeds the cap without Content-Length", async () => {
-		const router = createRouter(
-			{ endpoint: postEndpoint() },
-			{ maxBodyBytes: 10 },
-		);
-		const response = await router.handler(
-			requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
-				"Content-Type": "application/json",
-			}),
-		);
-		expect(response.status).toBe(413);
-	});
-
-	it("allows a body equal to the cap", async () => {
-		const payload = JSON.stringify({ a: 1 });
-		const router = createRouter(
-			{ endpoint: postEndpoint() },
-			{ maxBodyBytes: encoder.encode(payload).byteLength },
-		);
-		const response = await router.handler(
-			requestOf(payload, { "Content-Type": "application/json" }),
-		);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ a: 1 });
-	});
-
-	it("skips parseBody when disableBody is set even if the body is huge", async () => {
-		const router = createRouter(
-			{
-				endpoint: postEndpoint(
-					{ method: "POST", disableBody: true, maxBodyBytes: 10 },
-					(c) => ({ hasBody: c.body !== undefined }),
-				),
-			},
-			{ maxBodyBytes: 10 },
-		);
-		const response = await router.handler(
-			requestOf(streamOf(encoder.encode("x".repeat(100))), {
-				"Content-Type": "application/json",
-				"Content-Length": "9999",
-			}),
-		);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ hasBody: false });
-	});
-
-	it("lets endpoint maxBodyBytes override a smaller router cap", async () => {
-		const payload = JSON.stringify({ name: "abcdefghij" });
-		const router = createRouter(
-			{
-				endpoint: postEndpoint({
-					method: "POST",
-					maxBodyBytes: encoder.encode(payload).byteLength,
-				}),
-			},
-			{ maxBodyBytes: 10 },
-		);
-		const response = await router.handler(
-			requestOf(payload, { "Content-Type": "application/json" }),
-		);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ name: "abcdefghij" });
-	});
-
-	it("lets endpoint maxBodyBytes override a larger router cap", async () => {
-		const payload = JSON.stringify({ name: "abcdefghij" });
-		const router = createRouter(
-			{
-				endpoint: postEndpoint({
-					method: "POST",
-					maxBodyBytes: 10,
-				}),
-			},
-			{ maxBodyBytes: 1024 },
-		);
-		const response = await router.handler(
-			requestOf(payload, { "Content-Type": "application/json" }),
-		);
-		expect(response.status).toBe(413);
-	});
-
-	it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
-		"throws a config error for invalid maxBodyBytes %s on createEndpoint",
-		(maxBodyBytes) => {
-			expect(() =>
-				createEndpoint(
-					"/post",
-					{ method: "POST", maxBodyBytes },
-					async () => null,
-				),
-			).toThrowError(BetterCallError);
-		},
-	);
-
-	it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
-		"throws a config error for invalid maxBodyBytes %s on createRouter",
-		(maxBodyBytes) => {
-			expect(() =>
-				createRouter({ endpoint: postEndpoint() }, { maxBodyBytes }),
-			).toThrowError(BetterCallError);
-		},
-	);
 });
