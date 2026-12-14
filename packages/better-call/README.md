@@ -632,12 +632,19 @@ const router = createRouter({
 - Returning a `Request` replaces the request passed to route handling, `onResponse`, and `onError`.
 - Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
 
-**onResponse**: Runs before returning a response for endpoint results and for error responses produced from `onRequest`, middleware, or endpoints.
+**onRoute**: Runs after a route matches and before the body is parsed. It receives the current `Request` and the matched route (`path`, `method`, `params`, and endpoint `options` such as `disableBody` and `maxBodyBytes`). It does not run on 404s or when an endpoint is invoked as a function.
+
+- Returning a `Response` skips parse, middleware, and the handler. The response then passes through `onResponse`.
+- Returning a `Request` replaces the request used for parsing and the handler.
+- Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
+- Do not read `request.body` here; that consumes the stream before parse.
+
+**onResponse**: Runs before returning a response for endpoint results, responses returned from `onRoute`, and for error responses produced from `onRequest`, `onRoute`, middleware, or endpoints.
 
 - Returning a `Response` replaces the outgoing response.
 - Throwing an error routes through `onError` and default error handling, and `onResponse` is not called again.
 
-**onError**: The router calls this function when an error is thrown in `onRequest`, middleware, an endpoint, or `onResponse`. This function receives the error and active `Request`, and can handle it in three ways:
+**onError**: The router calls this function when an error is thrown in `onRequest`, `onRoute`, middleware, an endpoint, or `onResponse`. This function receives the error and active `Request`, and can handle it in three ways:
 
 - If it returns a `Response` object, the router uses it as the HTTP response.
 - If it throws a new error, the router converts an `APIError` into a response and rethrows any other error.
@@ -661,7 +668,7 @@ const router = createRouter({
 });
 ```
 
-**throwError**: If `true`, the router rethrows errors from `onRequest`, middleware, endpoints, and `onResponse` instead of converting them into HTTP responses. If `false` (default), the router handles errors internally. This setting applies when:
+**throwError**: If `true`, the router rethrows errors from `onRequest`, `onRoute`, middleware, endpoints, and `onResponse` instead of converting them into HTTP responses. If `false` (default), the router handles errors internally. This setting applies when:
 
 1. No `onError` handler is provided, or
 2. The `onError` handler returns `void` (does not return a `Response` or throw an error).
