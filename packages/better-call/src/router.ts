@@ -44,13 +44,14 @@ function linkStreamCancel(
 					controller.enqueue(result.value);
 				}
 			} catch (error) {
-				void sibling.cancel().catch(() => {});
+				if (isAPIError(error) && error.statusCode === 413) {
+					void sibling.cancel().catch(() => {});
+				}
 				controller.error(error);
 			}
 		},
 		cancel() {
 			void reader.cancel().catch(() => {});
-			void sibling.cancel().catch(() => {});
 		},
 	});
 }
