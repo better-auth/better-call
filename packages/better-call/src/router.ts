@@ -11,6 +11,50 @@ import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
 import { assertMaxBodyBytes, getBody, isAPIError, isRequest } from "./utils";
 
+function shouldCancelClonedOriginal(
+	error: unknown,
+	maxBodyBytes: number | undefined,
+) {
+	if (!isAPIError(error)) {
+		return false;
+	}
+	if (error.statusCode === 413) {
+		return true;
+	}
+	return error.statusCode === 415 && maxBodyBytes !== undefined;
+}
+
+function linkStreamCancel(
+	stream: ReadableStream,
+	sibling: ReadableStream | null,
+) {
+	if (!sibling) {
+		return stream;
+	}
+	const reader = stream.getReader();
+	return new ReadableStream({
+		async pull(controller) {
+			try {
+				const result = await reader.read();
+				if (result.done) {
+					controller.close();
+					return;
+				}
+				if (result.value) {
+					controller.enqueue(result.value);
+				}
+			} catch (error) {
+				void sibling.cancel().catch(() => {});
+				controller.error(error);
+			}
+		},
+		cancel() {
+			void reader.cancel().catch(() => {});
+			void sibling.cancel().catch(() => {});
+		},
+	});
+}
+
 export interface RouterConfig {
 	/**
 	 * When true, rethrows unhandled errors from `onRequest`, middleware,
@@ -307,10 +351,13 @@ export const createRouter = <
 			try {
 				body = await getBody(request.clone(), allowedMediaTypes, maxBodyBytes);
 			} catch (error) {
-				// Cancelling only the clone leaves the tee's other branch open, so the
-				// Node adapter never sees source cancel() and cannot close keep-alive.
-				void request.body?.cancel().catch(() => {});
+				if (shouldCancelClonedOriginal(error, maxBodyBytes)) {
+					void request.body?.cancel().catch(() => {});
+				}
 				throw error;
+			}
+			if (maxBodyBytes !== undefined && body instanceof ReadableStream) {
+				body = linkStreamCancel(body, request.body);
 			}
 		} else {
 			body = await getBody(request, allowedMediaTypes, maxBodyBytes);

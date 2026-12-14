@@ -1303,6 +1303,31 @@ describe("error handling", () => {
 			).toThrowError(BetterCallError);
 		});
 
+		it("keeps the original body for onError after a parse error with cloneRequest", async () => {
+			const payload = "{";
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					cloneRequest: true,
+				},
+				async (c) => c.body,
+			);
+			const onError = vi.fn(async (_error: unknown, request: Request) => {
+				expect(await request.text()).toBe(payload);
+			});
+			const router = createRouter({ endpoint }, { onError });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(400);
+			expect(onError).toHaveBeenCalledOnce();
+		});
+
 		it("returns 413 from Content-Length over the cap with cloneRequest", async () => {
 			const endpoint = createEndpoint(
 				"/post",
@@ -1387,6 +1412,28 @@ describe("error handling", () => {
 						"Content-Length": "100",
 					},
 					body: "<xml/>",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("returns 413 when a cloned unparsed stream is read past the cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => await new Response(c.body as ReadableStream).text(),
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: "<xml>abcdefghij</xml>",
+					// @ts-expect-error
+					duplex: "half",
 				}),
 			);
 			expect(response.status).toBe(413);
