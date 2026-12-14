@@ -79,13 +79,13 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
-	 * Maximum size in bytes for parsed request bodies.
+	 * Maximum request body size in bytes.
 	 *
-	 * If omitted, request bodies are not size-limited. Must be a positive
-	 * integer when set. An endpoint `maxBodyBytes` overrides this value.
+	 * If omitted, bodies are not size-limited. Must be a positive integer
+	 * when set. An endpoint `maxBodyBytes` overrides this value.
 	 *
-	 * Requests larger than the limit return a 413 error. Endpoints with
-	 * `disableBody` skip body parsing, so the limit is not applied.
+	 * Requests over the limit return a 413 error. Has no effect when
+	 * `disableBody` is true.
 	 *
 	 * @example
 	 * ```ts

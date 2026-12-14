@@ -45,12 +45,12 @@ export interface EndpointBaseOptions {
 	 */
 	disableBody?: boolean;
 	/**
-	 * Maximum size in bytes for parsed request bodies.
+	 * Maximum request body size in bytes.
 	 *
-	 * If omitted, request bodies are not size-limited. Must be a positive
-	 * integer when set. Overrides the router `maxBodyBytes` when both are set.
+	 * If omitted, bodies are not size-limited. Must be a positive integer
+	 * when set. Overrides the router `maxBodyBytes` when both are set.
 	 *
-	 * Requests larger than the limit return a 413 error. Has no effect when
+	 * Requests over the limit return a 413 error. Has no effect when
 	 * `disableBody` is true.
 	 */
 	maxBodyBytes?: number;

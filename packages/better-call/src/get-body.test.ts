@@ -265,12 +265,37 @@ describe("maxBodyBytes", () => {
 		);
 	});
 
-	it("returns 415 for a disallowed Content-Type before applying the byte cap", async () => {
+	it("returns 413 from Content-Length over the cap even when the type is disallowed", async () => {
+		const pull = vi.fn(() => {
+			throw new Error("body should not be read");
+		});
+		const cancel = vi.fn();
 		await expectAPIError(
 			getBody(
-				requestOf("plain", {
+				requestOf(new ReadableStream({ pull, cancel }), {
 					"Content-Type": "text/plain",
 					"Content-Length": "999",
+				}),
+				["application/json"],
+				10,
+			),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
+		expect(pull).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalled();
+	});
+
+	it("returns 415 for a disallowed Content-Type under the cap and cancels the body", async () => {
+		const pull = vi.fn(() => {
+			throw new Error("body should not be read");
+		});
+		const cancel = vi.fn();
+		await expectAPIError(
+			getBody(
+				requestOf(new ReadableStream({ pull, cancel }), {
+					"Content-Type": "text/plain",
+					"Content-Length": "5",
 				}),
 				["application/json"],
 				10,
@@ -278,16 +303,83 @@ describe("maxBodyBytes", () => {
 			415,
 			"UNSUPPORTED_MEDIA_TYPE",
 		);
+		expect(cancel).toHaveBeenCalled();
+	});
+
+	it("returns 413 from Content-Length over the cap when there is no body stream", async () => {
+		const request = new Request("http://localhost/post", {
+			method: "POST",
+			headers: {
+				"Content-Length": "999",
+			},
+		});
+		expect(request.body).toBeNull();
+		await expectAPIError(
+			getBody(request, undefined, 10),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
 	});
 
 	it("does not 413 an empty no-Content-Type peek that returns undefined", async () => {
 		await expect(
+			getBody(requestOf(streamOf()), ["application/json"], 10),
+		).resolves.toBeUndefined();
+	});
+
+	it("returns the raw stream when maxBodyBytes is unset", async () => {
+		const body = streamOf(encoder.encode("<xml/>"));
+		await expect(
+			getBody(requestOf(body, { "Content-Type": "application/xml" })),
+		).resolves.toBe(body);
+	});
+
+	it("returns 413 from Content-Length over the cap for an unparsed stream type", async () => {
+		const pull = vi.fn(() => {
+			throw new Error("body should not be read");
+		});
+		const cancel = vi.fn();
+		await expectAPIError(
 			getBody(
-				requestOf(streamOf(), { "Content-Length": "999" }),
-				["application/json"],
+				requestOf(new ReadableStream({ pull, cancel }), {
+					"Content-Type": "application/xml",
+					"Content-Length": "100",
+				}),
+				undefined,
 				10,
 			),
-		).resolves.toBeUndefined();
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
+		expect(pull).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalled();
+	});
+
+	it("returns a counted stream that stays under the cap for unparsed types", async () => {
+		const bytes = encoder.encode("<xml/>");
+		const body = await getBody(
+			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
+			undefined,
+			bytes.byteLength,
+		);
+		expect(body).toBeInstanceOf(ReadableStream);
+		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
+	});
+
+	it("errors a counted stream with 413 when an unparsed body exceeds the cap", async () => {
+		const body = await getBody(
+			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
+				"Content-Type": "application/xml",
+			}),
+			undefined,
+			10,
+		);
+		expect(body).toBeInstanceOf(ReadableStream);
+		await expectAPIError(
+			new Response(body as ReadableStream).arrayBuffer(),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
 	});
 
 	it("still returns 400 for empty application/json under the cap, not undefined", async () => {

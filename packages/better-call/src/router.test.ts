@@ -1372,6 +1372,51 @@ describe("error handling", () => {
 			expect(await response.json()).toEqual({ a: 1 });
 		});
 
+		it("returns 413 from Content-Length over the cap for an unparsed stream type", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/xml",
+						"Content-Length": "100",
+					},
+					body: "<xml/>",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("returns 413 when an unparsed stream is read past the cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => await new Response(c.body as ReadableStream).text(),
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: "<xml>abcdefghij</xml>",
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
 		it("skips body parsing when disableBody is set even if the body is huge", async () => {
 			const endpoint = createEndpoint(
 				"/post",
