@@ -1420,6 +1420,28 @@ describe("error handling", () => {
 			});
 		});
 
+		it("keeps the original body when a cloned stream under the cap is cancelled", async () => {
+			const payload = "<xml/>";
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					await (c.body as ReadableStream).cancel();
+					return { original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ original: payload });
+		});
+
 		it("returns 413 when a cloned unparsed stream is read past the cap", async () => {
 			const endpoint = createEndpoint(
 				"/post",
