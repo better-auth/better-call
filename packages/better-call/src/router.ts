@@ -12,51 +12,6 @@ import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
 import { assertMaxBodyBytes, isAPIError, isRequest } from "./utils";
 
-function shouldCancelClonedOriginal(
-	error: unknown,
-	maxBodyBytes: number | undefined,
-) {
-	if (!isAPIError(error)) {
-		return false;
-	}
-	if (error.statusCode === 413) {
-		return true;
-	}
-	return error.statusCode === 415 && maxBodyBytes !== undefined;
-}
-
-function linkStreamCancel(
-	stream: ReadableStream,
-	sibling: ReadableStream | null,
-) {
-	if (!sibling) {
-		return stream;
-	}
-	const reader = stream.getReader();
-	return new ReadableStream({
-		async pull(controller) {
-			try {
-				const result = await reader.read();
-				if (result.done) {
-					controller.close();
-					return;
-				}
-				if (result.value) {
-					controller.enqueue(result.value);
-				}
-			} catch (error) {
-				if (isAPIError(error) && error.statusCode === 413) {
-					void sibling.cancel().catch(() => {});
-				}
-				controller.error(error);
-			}
-		},
-		cancel() {
-			void reader.cancel().catch(() => {});
-		},
-	});
-}
-
 export interface RouterConfig {
 	/**
 	 * When true, rethrows unhandled errors from `onRequest`, middleware,
@@ -350,20 +305,13 @@ export const createRouter = <
 		if (handler.options.disableBody) {
 			body = undefined;
 		} else if (handler.options.cloneRequest) {
-			try {
-				body = await parseBody(request.clone(), {
-					allowedMediaTypes,
-					maxBodyBytes,
-				});
-			} catch (error) {
-				if (shouldCancelClonedOriginal(error, maxBodyBytes)) {
+			body = await parseBody(request.clone(), {
+				allowedMediaTypes,
+				maxBodyBytes,
+				onLimit: () => {
 					void request.body?.cancel().catch(() => {});
-				}
-				throw error;
-			}
-			if (maxBodyBytes !== undefined && body instanceof ReadableStream) {
-				body = linkStreamCancel(body, request.body);
-			}
+				},
+			});
 		} else {
 			body = await parseBody(request, { allowedMediaTypes, maxBodyBytes });
 		}

@@ -301,7 +301,7 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
-	it("returns 415 for a disallowed Content-Type under the cap and cancels the body", async () => {
+	it("returns 415 for a disallowed Content-Type under the cap without cancelling the body", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
 		});
@@ -317,7 +317,7 @@ describe("maxBodyBytes", () => {
 			415,
 			"UNSUPPORTED_MEDIA_TYPE",
 		);
-		expect(cancel).toHaveBeenCalled();
+		expect(cancel).not.toHaveBeenCalled();
 	});
 
 	it("returns 413 from Content-Length over the cap when there is no body stream", async () => {
