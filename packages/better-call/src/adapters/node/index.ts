@@ -14,6 +14,23 @@ const getProtocol = (req: IncomingMessage): "http" | "https" => {
 		: "http";
 };
 
+const closeCancelledNodeBody = (req: IncomingMessage, res: ServerResponse) => {
+	if (!(kNodeBodyCancelled in req) || req.destroyed) {
+		return;
+	}
+	const destroy = () => {
+		if (!req.destroyed) {
+			req.destroy();
+		}
+	};
+	if (res.writableFinished) {
+		destroy();
+	} else {
+		res.once("finish", destroy);
+		res.once("close", destroy);
+	}
+};
+
 export function toNodeHandler(handler: Router["handler"]) {
 	return async (
 		req: IncomingMessage,
@@ -35,21 +52,14 @@ export function toNodeHandler(handler: Router["handler"]) {
 				res.setHeader("Connection", "close");
 			}
 			await setResponse(res, response);
-			if (kNodeBodyCancelled in req) {
-				const destroy = () => {
-					if (!req.destroyed) {
-						req.destroy();
-					}
-				};
-				if (res.writableFinished) {
-					destroy();
-				} else {
-					res.once("finish", destroy);
-				}
-			}
+			closeCancelledNodeBody(req, res);
 			return;
 		} catch (error) {
+			if (kNodeBodyCancelled in req && !res.headersSent) {
+				res.setHeader("Connection", "close");
+			}
 			if (typeof next === "function") {
+				closeCancelledNodeBody(req, res);
 				next(error);
 				return;
 			}
@@ -59,6 +69,7 @@ export function toNodeHandler(handler: Router["handler"]) {
 			} else {
 				res.writeHead(500).end();
 			}
+			closeCancelledNodeBody(req, res);
 		}
 	};
 }

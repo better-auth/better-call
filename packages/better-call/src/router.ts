@@ -301,18 +301,31 @@ export const createRouter = <
 		const allowedMediaTypes =
 			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
 		const maxBodyBytes = handler.options.maxBodyBytes ?? config?.maxBodyBytes;
+		let body: unknown;
+		if (handler.options.disableBody) {
+			body = undefined;
+		} else if (handler.options.cloneRequest) {
+			try {
+				body = await parseBody(request.clone(), {
+					allowedMediaTypes,
+					maxBodyBytes,
+				});
+			} catch (error) {
+				// Cancelling only the clone leaves the tee's other branch open, so the
+				// Node adapter never sees source cancel() and cannot close keep-alive.
+				void request.body?.cancel().catch(() => {});
+				throw error;
+			}
+		} else {
+			body = await parseBody(request, { allowedMediaTypes, maxBodyBytes });
+		}
 		const context = {
 			path,
 			method: request.method as "GET",
 			headers: request.headers,
 			params: route.params ? { ...route.params } : {},
 			request: request,
-			body: handler.options.disableBody
-				? undefined
-				: await parseBody(
-						handler.options.cloneRequest ? request.clone() : request,
-						{ allowedMediaTypes, maxBodyBytes },
-					),
+			body,
 			query,
 			_flag: "router" as const,
 			asResponse: true,
