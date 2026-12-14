@@ -1427,6 +1427,9 @@ describe("error handling", () => {
 				{ method: "POST", cloneRequest: true },
 				async (c) => {
 					await (c.body as ReadableStream).cancel();
+					if (!c.request) {
+						throw new Error("expected request");
+					}
 					return { original: await c.request.text() };
 				},
 			);
