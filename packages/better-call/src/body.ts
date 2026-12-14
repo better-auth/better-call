@@ -20,6 +20,14 @@ export async function parseBody(
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
 
+	if (
+		maxBodyBytes !== undefined &&
+		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
+	) {
+		cancelBody(request.body);
+		throw payloadTooLarge(maxBodyBytes);
+	}
+
 	if (!request.body) {
 		return undefined;
 	}
@@ -40,14 +48,30 @@ export async function parseBody(
 				// Some runtimes give a request without content an empty stream instead of a null body.
 				const reader = request.body.getReader();
 				const first = await reader.read().catch(() => null);
-				reader.releaseLock();
 				if (first?.done) {
+					try {
+						reader.releaseLock();
+					} catch {
+						// already closed
+					}
 					return undefined;
+				}
+				if (maxBodyBytes !== undefined) {
+					void reader.cancel().catch(() => {});
+				} else {
+					try {
+						reader.releaseLock();
+					} catch {
+						// already closed
+					}
 				}
 				throw new APIError(415, {
 					message: `Content-Type is required. Allowed types: ${allowedMediaTypes.join(", ")}`,
 					code: "UNSUPPORTED_MEDIA_TYPE",
 				});
+			}
+			if (maxBodyBytes !== undefined) {
+				cancelBody(request.body);
 			}
 			throw new APIError(415, {
 				message: `Content-Type "${contentType}" is not allowed. Allowed types: ${allowedMediaTypes.join(", ")}`,
@@ -82,7 +106,10 @@ export async function parseBody(
 		(normalizedContentType.includes("application/stream") ||
 			request.body instanceof ReadableStream)
 	) {
-		return request.body;
+		if (maxBodyBytes === undefined) {
+			return request.body;
+		}
+		return constrainCountedStream(request.body, maxBodyBytes);
 	}
 
 	const bytes = await readBufferedBody(request, maxBodyBytes);
@@ -142,6 +169,47 @@ function cancelBody(body: ReadableStream | null) {
 		return;
 	}
 	void body.cancel().catch(() => {});
+}
+
+function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
+	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	let total = 0;
+	return new ReadableStream({
+		start() {
+			reader = body.getReader();
+		},
+		async pull(controller) {
+			if (!reader) {
+				controller.close();
+				return;
+			}
+			let result: ReadableStreamReadResult<Uint8Array>;
+			try {
+				result = await reader.read();
+			} catch (error) {
+				controller.error(error);
+				return;
+			}
+			if (result.done) {
+				controller.close();
+				return;
+			}
+			const value = result.value;
+			if (!value) {
+				return;
+			}
+			total += value.byteLength;
+			if (total > maxBodyBytes) {
+				void reader.cancel().catch(() => {});
+				controller.error(payloadTooLarge(maxBodyBytes));
+				return;
+			}
+			controller.enqueue(value);
+		},
+		cancel() {
+			void reader?.cancel().catch(() => {});
+		},
+	});
 }
 
 async function readBufferedBody(request: Request, maxBodyBytes?: number) {

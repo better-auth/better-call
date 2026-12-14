@@ -291,9 +291,9 @@ const uploadFile = createEndpoint("/upload", {
 
 #### Max Body Size
 
-You can limit the size of parsed request bodies with `maxBodyBytes`. This can be configured at both the router level and the endpoint level, with endpoint-level configuration taking precedence.
+Limit request body size with `maxBodyBytes` on the router or an endpoint. Endpoint configuration takes precedence.
 
-If omitted, request bodies are not size-limited. When set, it must be a positive integer. Requests larger than the limit return a `413 Payload Too Large` error.
+If omitted, bodies are not size-limited. When set, it must be a positive integer. Requests over the limit return `413 Payload Too Large`. The limit is not applied when `disableBody` is true.
 
 **Router-level configuration:**
 
