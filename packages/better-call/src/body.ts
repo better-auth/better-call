@@ -109,6 +109,11 @@ export async function parseBody(
 		if (maxBodyBytes === undefined) {
 			return request.body;
 		}
+		if (request.bodyUsed) {
+			throw new TypeError(
+				"Failed to read request body: body stream already read",
+			);
+		}
 		return constrainCountedStream(request.body, maxBodyBytes);
 	}
 
