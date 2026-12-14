@@ -15,8 +15,8 @@ export async function getBody(
 	request: Request,
 	allowedMediaTypes?: string[],
 	maxBodyBytes?: number,
+	onLimit?: () => void,
 ) {
-	assertMaxBodyBytes(maxBodyBytes);
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
 
@@ -25,6 +25,7 @@ export async function getBody(
 		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
 	) {
 		cancelBody(request.body);
+		onLimit?.();
 		throw payloadTooLarge(maxBodyBytes);
 	}
 
@@ -48,30 +49,18 @@ export async function getBody(
 				// Some runtimes give a request without content an empty stream instead of a null body.
 				const reader = request.body.getReader();
 				const first = await reader.read().catch(() => null);
-				if (first?.done) {
-					try {
-						reader.releaseLock();
-					} catch {
-						// already closed
-					}
-					return undefined;
+				try {
+					reader.releaseLock();
+				} catch {
+					// already closed
 				}
-				if (maxBodyBytes !== undefined) {
-					void reader.cancel().catch(() => {});
-				} else {
-					try {
-						reader.releaseLock();
-					} catch {
-						// already closed
-					}
+				if (first?.done) {
+					return undefined;
 				}
 				throw new APIError(415, {
 					message: `Content-Type is required. Allowed types: ${allowedMediaTypes.join(", ")}`,
 					code: "UNSUPPORTED_MEDIA_TYPE",
 				});
-			}
-			if (maxBodyBytes !== undefined) {
-				cancelBody(request.body);
 			}
 			throw new APIError(415, {
 				message: `Content-Type "${contentType}" is not allowed. Allowed types: ${allowedMediaTypes.join(", ")}`,
@@ -114,38 +103,59 @@ export async function getBody(
 				"Failed to read request body: body stream already read",
 			);
 		}
-		return constrainCountedStream(request.body, maxBodyBytes);
+		return constrainCountedStream(request.body, maxBodyBytes, onLimit);
 	}
 
-	const bytes = await readBufferedBody(request, maxBodyBytes);
+	const source: Request | Response =
+		maxBodyBytes === undefined
+			? request
+			: limitedBody(request, maxBodyBytes, onLimit);
 
 	if (isJson) {
-		return parseJsonBody(bytes);
+		try {
+			return await source.json();
+		} catch (e) {
+			if (e instanceof SyntaxError) {
+				throw new APIError(400, {
+					message: "Invalid JSON in request body",
+					code: "BAD_REQUEST",
+				});
+			}
+			throw e;
+		}
 	}
 
 	if (isFormUrlEncoded) {
-		return parseUrlEncodedBody(bytes);
+		const formData = await source.formData();
+		const result: Record<string, string> = {};
+		formData.forEach((value, key) => {
+			result[key] = value.toString();
+		});
+		return result;
 	}
 
 	if (isMultipart) {
-		return await parseMultipartBody(bytes, contentType);
+		const formData = await source.formData();
+		const result: Record<string, any> = {};
+		formData.forEach((value, key) => {
+			result[key] = value;
+		});
+		return result;
 	}
 
 	if (isText) {
-		return decodeUtf8(bytes);
+		return await source.text();
 	}
 
 	if (isOctetStream) {
-		return toArrayBuffer(bytes);
+		return await source.arrayBuffer();
 	}
 
 	if (isBlob) {
-		return new Blob([toArrayBuffer(bytes)], {
-			type: contentType || "application/octet-stream",
-		});
+		return await source.blob();
 	}
 
-	return decodeUtf8(bytes);
+	return await source.text();
 }
 
 function payloadTooLarge(maxBodyBytes: number) {
@@ -176,7 +186,29 @@ function cancelBody(body: ReadableStream | null) {
 	void body.cancel().catch(() => {});
 }
 
-function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
+function limitedBody(
+	request: Request,
+	maxBodyBytes: number,
+	onLimit?: () => void,
+) {
+	if (request.bodyUsed) {
+		throw new TypeError(
+			"Failed to read request body: body stream already read",
+		);
+	}
+	return new Response(
+		constrainCountedStream(request.body!, maxBodyBytes, onLimit),
+		{
+			headers: request.headers,
+		},
+	);
+}
+
+function constrainCountedStream(
+	body: ReadableStream,
+	maxBodyBytes: number,
+	onLimit?: () => void,
+) {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 	let total = 0;
 	return new ReadableStream({
@@ -206,6 +238,7 @@ function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
 			total += value.byteLength;
 			if (total > maxBodyBytes) {
 				void reader.cancel().catch(() => {});
+				onLimit?.();
 				controller.error(payloadTooLarge(maxBodyBytes));
 				return;
 			}
@@ -215,114 +248,6 @@ function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
 			void reader?.cancel().catch(() => {});
 		},
 	});
-}
-
-async function readBufferedBody(request: Request, maxBodyBytes?: number) {
-	if (request.bodyUsed) {
-		throw new TypeError(
-			"Failed to read request body: body stream already read",
-		);
-	}
-	if (
-		maxBodyBytes !== undefined &&
-		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
-	) {
-		cancelBody(request.body);
-		throw payloadTooLarge(maxBodyBytes);
-	}
-
-	const body = request.body;
-	if (!body) {
-		return new Uint8Array(0);
-	}
-
-	const reader = body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) {
-				break;
-			}
-			if (!value) {
-				continue;
-			}
-			const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
-			total += chunk.byteLength;
-			if (maxBodyBytes !== undefined && total > maxBodyBytes) {
-				void reader.cancel().catch(() => {});
-				throw payloadTooLarge(maxBodyBytes);
-			}
-			chunks.push(chunk);
-		}
-	} finally {
-		try {
-			reader.releaseLock();
-		} catch {
-			// cancelled
-		}
-	}
-
-	if (chunks.length === 0) {
-		return new Uint8Array(0);
-	}
-	if (chunks.length === 1) {
-		return chunks[0]!;
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-	const copy = new Uint8Array(bytes.byteLength);
-	copy.set(bytes);
-	return copy.buffer;
-}
-
-function decodeUtf8(bytes: Uint8Array) {
-	return new TextDecoder().decode(bytes);
-}
-
-function parseJsonBody(bytes: Uint8Array) {
-	try {
-		return JSON.parse(decodeUtf8(bytes));
-	} catch (e) {
-		if (e instanceof SyntaxError) {
-			throw new APIError(400, {
-				message: "Invalid JSON in request body",
-				code: "BAD_REQUEST",
-			});
-		}
-		throw e;
-	}
-}
-
-function parseUrlEncodedBody(bytes: Uint8Array) {
-	const formData = new URLSearchParams(decodeUtf8(bytes));
-	const result: Record<string, string> = {};
-	formData.forEach((value, key) => {
-		result[key] = value;
-	});
-	return result;
-}
-
-async function parseMultipartBody(bytes: Uint8Array, contentType: string) {
-	const formData = await new Response(toArrayBuffer(bytes), {
-		headers: {
-			"content-type": contentType,
-		},
-	}).formData();
-	const result: Record<string, any> = {};
-	formData.forEach((value, key) => {
-		result[key] = value;
-	});
-	return result;
 }
 
 export function isAPIError(error: any): error is APIError {
