@@ -4,7 +4,7 @@ const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 export async function getBody(
 	request: Request,
-	{ allowedMediaTypes }: { allowedMediaTypes?: string[] } = {},
+	{ allowedMediaTypes }: { allowedMediaTypes?: string[] | undefined } = {},
 ) {
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
