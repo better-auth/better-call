@@ -107,9 +107,9 @@ export interface RouterConfig {
 	 * the same keys for that route. `*+json` types stay on the built-in
 	 * JSON parser unless that exact type is set.
 	 *
-	 * Parsers run after the `maxBodyBytes` Content-Length check and
-	 * `allowedMediaTypes`. They must not read `request.body`. Has no
-	 * effect when `disableBody` is true.
+	 * The return value becomes `ctx.body`. Do not read `request.body`.
+	 * `allowedMediaTypes` and `maxBodyBytes` still apply. Has no effect
+	 * when `disableBody` is true.
 	 */
 	parsers?: Record<string, BodyParser>;
 	/**

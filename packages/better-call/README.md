@@ -215,7 +215,7 @@ You can restrict which media types (MIME types) are allowed for request bodies u
 
 When a request is made with a disallowed media type, the endpoint will return a `415 Unsupported Media Type` error.
 
-> *Note*: `allowedMediaTypes` only restricts which types may be parsed. It does not add parsers. A custom parser for a type that is not allowed never runs.
+> *Note*: `allowedMediaTypes` only restricts which types may be parsed. It does not add parsers. A listed parser still does not run for a type that is not allowed.
 
 **Router-level configuration:**
 
@@ -329,13 +329,11 @@ const createItem = createEndpoint("/item", {
 
 #### Body parsers
 
-`parsers` maps a Content-Type to a function that produces `ctx.body`. Set it on the router, an endpoint, or both. Types you do not list keep the [built-in parser](#media-types), or the router parser if one is set. Omit `parsers` and nothing changes.
+Override how a Content-Type becomes `ctx.body` with `parsers` on the router, an endpoint, or both. Types you do not list keep the [built-in parser](#media-types). An endpoint entry replaces that type for the route only; other types and sibling routes are unchanged.
 
-Endpoint keys overlay the router map: `parsers["application/json"]` on a route replaces JSON for that route only. Form on that route, and JSON on sibling routes, stay as they were.
+Keys are MIME types without parameters (`application/json`, not `application/json; charset=utf-8`). Charset and other parameters are ignored when matching. Structured JSON types such as `application/scim+json` keep the built-in JSON parser unless you register that exact type.
 
-**Matching.** Keys are MIME types without parameters (`application/json`, not `application/json; charset=utf-8`). The first Content-Type token is lowercased, trimmed, and matched exactly. Structured suffixes such as `application/scim+json` keep the built-in JSON parser unless that exact type is registered.
-
-**Order.** If `maxBodyBytes` is set and `Content-Length` exceeds the cap, the request returns `413` before the type is checked. Disallowed types then return `415` without calling the parser. Remaining bodies are read under `maxBodyBytes` (`413` if the stream exceeds the cap, before the parser). The parser receives `{ request, contentType, text, bytes }` — `text` is UTF-8 of `bytes` — and its return value is `ctx.body`. Do not read `request.body` again. `disableBody: true` skips this stage: `ctx.body` is unset and parsers do not run.
+The function receives `{ request, contentType, text, bytes }` and its return value is `ctx.body`. Do not read `request.body`. `allowedMediaTypes` and `maxBodyBytes` still apply (`415` / `413`). `disableBody` skips parsing.
 
 ```ts
 const token = createEndpoint("/token", {

@@ -4,10 +4,10 @@ import { isAPIError } from "./utils";
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 /**
- * Parse a body after the media-type allowlist and `maxBodyBytes` cap.
+ * Custom Content-Type parser. The return value becomes `ctx.body`.
  *
- * `contentType` is the essence MIME (no parameters). `text` is UTF-8 of
- * `bytes`. Do not read `request.body`; it has already been consumed.
+ * `contentType` is the MIME type without parameters. `text` is UTF-8 of
+ * `bytes`. Do not read `request.body`.
  */
 export type BodyParser = (input: {
 	request: Request;
