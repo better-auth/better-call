@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { APIError } from "./error";
 import { getBody } from "./utils";
 
 const encoder = new TextEncoder();
@@ -25,22 +24,6 @@ const requestOf = (
 		duplex: "half",
 	});
 
-async function expectAPIError(
-	promise: Promise<unknown>,
-	statusCode: number,
-	code?: string,
-) {
-	await expect(promise).rejects.toSatisfy((error: unknown) => {
-		expect(error).toBeInstanceOf(APIError);
-		if (!(error instanceof APIError)) return false;
-		expect(error.statusCode).toBe(statusCode);
-		if (code) {
-			expect(error.body?.code).toBe(code);
-		}
-		return true;
-	});
-}
-
 describe("getBody", () => {
 	it("returns undefined when request.body is null", async () => {
 		const request = new Request("http://localhost/");
@@ -62,55 +45,58 @@ describe("getBody", () => {
 		).resolves.toBeUndefined();
 	});
 
-	it("returns 415 when bytes have no Content-Type and allowlist is set", async () => {
-		await expectAPIError(
+	it("throws 415 when bytes have no Content-Type and allowlist is set", async () => {
+		await expect(
 			getBody(requestOf(streamOf(encoder.encode("{}"))), ["application/json"]),
-			415,
-			"UNSUPPORTED_MEDIA_TYPE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 415,
+			body: { code: "UNSUPPORTED_MEDIA_TYPE" },
+		});
 	});
 
-	it("returns 415 when Content-Type is not in allowlist", async () => {
-		await expectAPIError(
+	it("throws 415 when Content-Type is not in allowlist", async () => {
+		await expect(
 			getBody(requestOf("plain", { "Content-Type": "text/plain" }), [
 				"application/json",
 			]),
-			415,
-			"UNSUPPORTED_MEDIA_TYPE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 415,
+			body: { code: "UNSUPPORTED_MEDIA_TYPE" },
+		});
 	});
 
-	it("returns 400 Invalid JSON for empty application/json body, not undefined", async () => {
-		try {
-			await getBody(requestOf("", { "Content-Type": "application/json" }));
-			throw new Error("expected APIError");
-		} catch (error) {
-			expect(error).toBeInstanceOf(APIError);
-			if (!(error instanceof APIError)) return;
-			expect(error.statusCode).toBe(400);
-			expect(error.body?.code).toBe("BAD_REQUEST");
-			expect(error.body?.message).toBe("Invalid JSON in request body");
-		}
+	it("throws 400 for empty application/json body, not undefined", async () => {
+		await expect(
+			getBody(requestOf("", { "Content-Type": "application/json" })),
+		).rejects.toMatchObject({
+			statusCode: 400,
+			body: {
+				code: "BAD_REQUEST",
+				message: "Invalid JSON in request body",
+			},
+		});
 	});
 
-	it("returns 400 Invalid JSON for empty application/*+json body, not undefined", async () => {
-		await expectAPIError(
+	it("throws 400 for empty application/*+json body, not undefined", async () => {
+		await expect(
 			getBody(
 				requestOf(streamOf(), {
 					"Content-Type": "application/scim+json",
 				}),
 			),
-			400,
-			"BAD_REQUEST",
-		);
+		).rejects.toMatchObject({
+			statusCode: 400,
+			body: { code: "BAD_REQUEST" },
+		});
 	});
 
-	it("returns 400 Invalid JSON for invalid application/json", async () => {
-		await expectAPIError(
+	it("throws 400 for invalid application/json", async () => {
+		await expect(
 			getBody(requestOf("{", { "Content-Type": "application/json" })),
-			400,
-			"BAD_REQUEST",
-		);
+		).rejects.toMatchObject({
+			statusCode: 400,
+			body: { code: "BAD_REQUEST" },
+		});
 	});
 
 	it("parses application/x-www-form-urlencoded with last-wins on repeated keys", async () => {
