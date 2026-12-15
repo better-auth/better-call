@@ -1,4 +1,4 @@
-import type { Server } from "node:http";
+import type { Agent, Server } from "node:http";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
@@ -6,6 +6,47 @@ import supertest from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEndpoint, createRouter } from "../../index";
 import { toNodeHandler } from "./index";
+
+const request = (
+	port: number,
+	options: {
+		method?: string;
+		path?: string;
+		headers?: Record<string, string>;
+		agent?: Agent;
+		body?: string;
+		end?: boolean;
+	} = {},
+) =>
+	new Promise<{ status: number; body: string }>((resolve, reject) => {
+		const req = httpRequest(
+			{
+				host: "127.0.0.1",
+				port,
+				path: options.path ?? "/ok",
+				method: options.method ?? "GET",
+				headers: options.headers,
+				agent: options.agent,
+				timeout: 2000,
+			},
+			(res) => {
+				let body = "";
+				res.setEncoding("utf8");
+				res.on("data", (chunk) => {
+					body += chunk;
+				});
+				res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+			},
+		);
+		req.on("timeout", () => req.destroy(new Error("no response")));
+		req.on("error", reject);
+		if (options.body !== undefined) {
+			req.write(options.body);
+		}
+		if (options.end !== false) {
+			req.end();
+		}
+	});
 
 describe("toNodeHandler on a plain node:http server", () => {
 	const servers: Server[] = [];
@@ -20,38 +61,6 @@ describe("toNodeHandler on a plain node:http server", () => {
 		process.on("unhandledRejection", unhandled);
 		return (server.address() as AddressInfo).port;
 	};
-
-	const send = (
-		port: number,
-		options: {
-			method?: string;
-			path?: string;
-			headers?: Record<string, string>;
-		} = {},
-	) =>
-		new Promise<{ status: number; body: string }>((resolve, reject) => {
-			const req = httpRequest(
-				{
-					host: "127.0.0.1",
-					port,
-					path: options.path ?? "/ok",
-					method: options.method ?? "GET",
-					headers: options.headers,
-					timeout: 2000,
-				},
-				(res) => {
-					let body = "";
-					res.setEncoding("utf8");
-					res.on("data", (chunk) => {
-						body += chunk;
-					});
-					res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-				},
-			);
-			req.on("timeout", () => req.destroy(new Error("no response")));
-			req.on("error", reject);
-			req.end();
-		});
 
 	const ok = createEndpoint("/ok", { method: "GET" }, async (ctx) => ({
 		ok: true,
@@ -81,10 +90,10 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const port = await listen(toNodeHandler(router.handler));
 
-		const failed = await send(port);
+		const failed = await request(port);
 		expect(failed.status).toBe(500);
 		expect(failed.body).toBe("");
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 		log.mockRestore();
 	});
@@ -102,10 +111,10 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const port = await listen(toNodeHandler(router.handler));
 
-		const failed = await send(port);
+		const failed = await request(port);
 		expect(failed.status).toBe(500);
 		expect(failed.body).toBe("");
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 		log.mockRestore();
 	});
@@ -120,10 +129,10 @@ describe("toNodeHandler on a plain node:http server", () => {
 		const router = createRouter({ endpoint }, { throwError: true });
 		const port = await listen(toNodeHandler(router.handler));
 
-		const failed = await send(port);
+		const failed = await request(port);
 		expect(failed.status).toBe(500);
 		expect(failed.body).toBe("");
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 		log.mockRestore();
 	});
@@ -131,44 +140,44 @@ describe("toNodeHandler on a plain node:http server", () => {
 	it("answers 400 to a malformed Host header and keeps serving", async () => {
 		const port = await listen(toNodeHandler(createRouter({ ok }).handler));
 
-		const failed = await send(port, { headers: { host: "[" } });
+		const failed = await request(port, { headers: { host: "[" } });
 		expect(failed.status).toBe(400);
 		expect(failed.body).toBe("");
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("falls back to socket encryption for an invalid X-Forwarded-Proto header and keeps serving", async () => {
 		const port = await listen(toNodeHandler(createRouter({ ok }).handler));
 
-		const res = await send(port, {
+		const res = await request(port, {
 			headers: { "x-forwarded-proto": "ht tp" },
 		});
 		expect(res.status).toBe(200);
 		expect(JSON.parse(res.body).url).toMatch(/^http:\/\//);
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("answers 400 to the TRACE method and keeps serving", async () => {
 		const port = await listen(toNodeHandler(createRouter({ ok }).handler));
 
-		const failed = await send(port, { method: "TRACE" });
+		const failed = await request(port, { method: "TRACE" });
 		expect(failed.status).toBe(400);
 		expect(failed.body).toBe("");
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("uses the first valid scheme from a multi-valued X-Forwarded-Proto header", async () => {
 		const port = await listen(toNodeHandler(createRouter({ ok }).handler));
 
-		const res = await send(port, {
+		const res = await request(port, {
 			headers: { "x-forwarded-proto": "https, http" },
 		});
 		expect(res.status).toBe(200);
 		expect(JSON.parse(res.body).url).toMatch(/^https:\/\//);
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
@@ -193,12 +202,12 @@ describe("toNodeHandler on a plain node:http server", () => {
 			}),
 		);
 
-		await expect(send(port)).rejects.toThrow();
+		await expect(request(port)).rejects.toThrow();
 		expect(log).toHaveBeenCalledTimes(1);
 		expect(String(log.mock.calls[0]?.[1])).not.toContain(
 			"ERR_HTTP_HEADERS_SENT",
 		);
-		expect((await send(port)).status).toBe(200);
+		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
 		log.mockRestore();
 	});
@@ -227,25 +236,7 @@ describe("toNodeHandler with next callback", () => {
 		process.on("unhandledRejection", unhandled);
 		try {
 			const port = (server.address() as AddressInfo).port;
-			const response = await new Promise<{ status: number; body: string }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{ host: "127.0.0.1", port, path: "/ok" },
-						(res) => {
-							let body = "";
-							res.setEncoding("utf8");
-							res.on("data", (chunk) => {
-								body += chunk;
-							});
-							res.on("end", () =>
-								resolve({ status: res.statusCode ?? 0, body }),
-							);
-						},
-					);
-					req.on("error", reject);
-					req.end();
-				},
-			);
+			const response = await request(port, { path: "/ok" });
 			expect(response.status).toBe(502);
 			expect(response.body).toBe("forwarded");
 			expect(seen).toHaveBeenCalledExactlyOnceWith(error);
