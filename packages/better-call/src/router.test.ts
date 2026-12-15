@@ -1741,7 +1741,6 @@ describe("onRoute callback", () => {
 			{
 				method: "POST",
 				disableBody: true,
-				maxBodyBytes: 32,
 			},
 			async () => "ok",
 		);
