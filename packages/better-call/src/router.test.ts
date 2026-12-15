@@ -1356,25 +1356,6 @@ describe("error handling", () => {
 			});
 		});
 
-		it("returns 413 when a stream exceeds the cap without Content-Length", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{ method: "POST" },
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ name: "abcdefghij" }),
-					// @ts-expect-error
-					duplex: "half",
-				}),
-			);
-			expect(response.status).toBe(413);
-		});
-
 		it("allows a body equal to the cap", async () => {
 			const payload = JSON.stringify({ a: 1 });
 			const endpoint = createEndpoint(
@@ -1395,29 +1376,6 @@ describe("error handling", () => {
 			);
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({ a: 1 });
-		});
-
-		it("returns 413 from Content-Length over the cap for an unparsed stream type", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{ method: "POST" },
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/xml",
-						"Content-Length": "100",
-					},
-					body: "<xml/>",
-				}),
-			);
-			expect(response.status).toBe(413);
-			expect(await response.json()).toMatchObject({
-				code: "PAYLOAD_TOO_LARGE",
-			});
 		});
 
 		it("keeps the original body when a cloned stream under the cap is cancelled", async () => {

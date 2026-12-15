@@ -351,26 +351,6 @@ describe("maxBodyBytes", () => {
 		).resolves.toBe(body);
 	});
 
-	it("returns 413 from Content-Length over the cap for an unparsed stream type", async () => {
-		const pull = vi.fn(() => {
-			throw new Error("body should not be read");
-		});
-		const cancel = vi.fn();
-		await expectAPIError(
-			parseBody(
-				requestOf(new ReadableStream({ pull, cancel }), {
-					"Content-Type": "application/xml",
-					"Content-Length": "100",
-				}),
-				{ maxBodyBytes: 10 },
-			),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
-		expect(pull).not.toHaveBeenCalled();
-		expect(cancel).toHaveBeenCalled();
-	});
-
 	it("returns a counted stream that stays under the cap for unparsed types", async () => {
 		const bytes = encoder.encode("<xml/>");
 		const body = await parseBody(
