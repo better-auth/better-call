@@ -3,7 +3,7 @@ import { Agent, createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import supertest from "supertest";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEndpoint, createRouter } from "../../index";
 import { toNodeHandler } from "./index";
 
@@ -47,6 +47,14 @@ const request = (
 			req.end();
 		}
 	});
+
+const keepAliveAgent = () => {
+	const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+	onTestFinished(() => {
+		agent.destroy();
+	});
+	return agent;
+};
 
 describe("toNodeHandler on a plain node:http server", () => {
 	const servers: Server[] = [];
@@ -190,34 +198,16 @@ describe("toNodeHandler on a plain node:http server", () => {
 		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
 		const port = await listen(toNodeHandler(router.handler));
 
-		const result = await new Promise<{ status: number; body: string }>(
-			(resolve, reject) => {
-				const req = httpRequest(
-					{
-						host: "127.0.0.1",
-						port,
-						path: "/post",
-						method: "POST",
-						headers: {
-							"content-type": "application/json",
-							"content-length": "100",
-						},
-						timeout: 2000,
-					},
-					(res) => {
-						let body = "";
-						res.setEncoding("utf8");
-						res.on("data", (chunk) => {
-							body += chunk;
-						});
-						res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-					},
-				);
-				req.on("timeout", () => req.destroy(new Error("no response")));
-				req.on("error", reject);
-				req.write("{");
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			headers: {
+				"content-type": "application/json",
+				"content-length": "100",
 			},
-		);
+			body: "{",
+			end: false,
+		});
 
 		expect(result.status).toBe(413);
 		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
@@ -233,69 +223,25 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number; body: string }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							let body = "";
-							res.setEncoding("utf8");
-							res.on("data", (chunk) => {
-								body += chunk;
-							});
-							res.on("end", () =>
-								resolve({ status: res.statusCode ?? 0, body }),
-							);
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"content-length": "100",
+			},
+			body: "{",
+			end: false,
+		});
 
-			expect(result.status).toBe(413);
+		expect(result.status).toBe(413);
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("closes the connection after 413 for a chunked body over the cap", async () => {
@@ -306,70 +252,56 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number; body: string }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"transfer-encoding": "chunked",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							let body = "";
-							res.setEncoding("utf8");
-							res.on("data", (chunk) => {
-								body += chunk;
-							});
-							res.on("end", () =>
-								resolve({ status: res.statusCode ?? 0, body }),
-							);
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write(JSON.stringify({ name: "abcdefghij" }));
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"transfer-encoding": "chunked",
+			},
+			body: JSON.stringify({ name: "abcdefghij" }),
+			end: false,
+		});
 
-			expect(result.status).toBe(413);
-			expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
+		expect(result.status).toBe(413);
+		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
+	});
+
+	it("closes the connection after 413 when cloneRequest tees a chunked body", async () => {
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST", cloneRequest: true },
+			async (ctx) => ctx.body,
+		);
+		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
+		const port = await listen(toNodeHandler(router.handler));
+		const agent = keepAliveAgent();
+
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"transfer-encoding": "chunked",
+			},
+			body: JSON.stringify({ name: "abcdefghij" }),
+			end: false,
+		});
+
+		expect(result.status).toBe(413);
+		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
+
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("closes the connection after 413 when Content-Length is over the cap and Content-Type is missing", async () => {
@@ -380,62 +312,24 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-length": "100",
+			},
+			body: "{",
+			end: false,
+		});
 
-			expect(result.status).toBe(413);
+		expect(result.status).toBe(413);
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("closes the connection after 413 when cloneRequest tees the body", async () => {
@@ -446,69 +340,25 @@ describe("toNodeHandler on a plain node:http server", () => {
 		);
 		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number; body: string }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							let body = "";
-							res.setEncoding("utf8");
-							res.on("data", (chunk) => {
-								body += chunk;
-							});
-							res.on("end", () =>
-								resolve({ status: res.statusCode ?? 0, body }),
-							);
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"content-length": "100",
+			},
+			body: "{",
+			end: false,
+		});
 
-			expect(result.status).toBe(413);
+		expect(result.status).toBe(413);
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("closes the connection when onError remaps a cloned 413", async () => {
@@ -525,63 +375,25 @@ describe("toNodeHandler on a plain node:http server", () => {
 			},
 		);
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"content-length": "100",
+			},
+			body: "{",
+			end: false,
+		});
 
-			expect(result.status).toBe(503);
+		expect(result.status).toBe(503);
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
 	});
 
 	it("closes the connection after a throwError rejection on an oversized body", async () => {
@@ -596,64 +408,26 @@ describe("toNodeHandler on a plain node:http server", () => {
 			{ maxBodyBytes: 10, throwError: true },
 		);
 		const port = await listen(toNodeHandler(router.handler));
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 
-		try {
-			const result = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
-				},
-			);
+		const result = await request(port, {
+			method: "POST",
+			path: "/post",
+			agent,
+			headers: {
+				"content-type": "application/json",
+				"content-length": "100",
+			},
+			body: "{",
+			end: false,
+		});
 
-			expect(result.status).toBe(500);
+		expect(result.status).toBe(500);
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
-			expect(followUp.status).toBe(200);
-			expect(unhandled).not.toHaveBeenCalled();
-		} finally {
-			agent.destroy();
-			log.mockRestore();
-		}
+		const followUp = await request(port, { agent });
+		expect(followUp.status).toBe(200);
+		expect(unhandled).not.toHaveBeenCalled();
+		log.mockRestore();
 	});
 
 	it("destroys the response without ERR_HTTP_HEADERS_SENT if a failure happens after headers were sent", async () => {
@@ -775,70 +549,29 @@ describe("toNodeHandler with next callback", () => {
 			server.listen(0, "127.0.0.1", resolve),
 		);
 		process.on("unhandledRejection", unhandled);
-		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const agent = keepAliveAgent();
 		try {
 			const port = (server.address() as AddressInfo).port;
-			const result = await new Promise<{ status: number; body: string }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/post",
-							method: "POST",
-							agent,
-							headers: {
-								"content-type": "application/json",
-								"content-length": "100",
-							},
-							timeout: 2000,
-						},
-						(res) => {
-							let body = "";
-							res.setEncoding("utf8");
-							res.on("data", (chunk) => {
-								body += chunk;
-							});
-							res.on("end", () =>
-								resolve({ status: res.statusCode ?? 0, body }),
-							);
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.write("{");
+			const result = await request(port, {
+				method: "POST",
+				path: "/post",
+				agent,
+				headers: {
+					"content-type": "application/json",
+					"content-length": "100",
 				},
-			);
+				body: "{",
+				end: false,
+			});
 			expect(result.status).toBe(502);
 			expect(result.body).toBe("forwarded");
 			expect(seen).toHaveBeenCalledOnce();
 
-			const followUp = await new Promise<{ status: number }>(
-				(resolve, reject) => {
-					const req = httpRequest(
-						{
-							host: "127.0.0.1",
-							port,
-							path: "/ok",
-							method: "GET",
-							agent,
-							timeout: 2000,
-						},
-						(res) => {
-							res.resume();
-							res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-						},
-					);
-					req.on("timeout", () => req.destroy(new Error("no response")));
-					req.on("error", reject);
-					req.end();
-				},
-			);
+			const followUp = await request(port, { agent });
 			expect(followUp.status).toBe(200);
 			expect(unhandled).not.toHaveBeenCalled();
 		} finally {
 			process.off("unhandledRejection", unhandled);
-			agent.destroy();
 			await new Promise((resolve) => server.close(resolve));
 		}
 	});
