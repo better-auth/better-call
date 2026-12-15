@@ -19,7 +19,9 @@ export function limitRequestBody(
 	if (maxBodyBytes === undefined) {
 		return request;
 	}
-	if (contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)) {
+	if (
+		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
+	) {
 		cancelBody(request.body);
 		onLimit?.();
 		throw payloadTooLarge(maxBodyBytes);

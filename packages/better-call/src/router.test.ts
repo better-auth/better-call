@@ -1356,28 +1356,6 @@ describe("error handling", () => {
 			});
 		});
 
-		it("allows a body equal to the cap", async () => {
-			const payload = JSON.stringify({ a: 1 });
-			const endpoint = createEndpoint(
-				"/post",
-				{ method: "POST" },
-				async (c) => c.body,
-			);
-			const router = createRouter(
-				{ endpoint },
-				{ maxBodyBytes: new TextEncoder().encode(payload).byteLength },
-			);
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: payload,
-				}),
-			);
-			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({ a: 1 });
-		});
-
 		it("keeps the original body when a cloned stream under the cap is cancelled", async () => {
 			const payload = "<xml/>";
 			const endpoint = createEndpoint(

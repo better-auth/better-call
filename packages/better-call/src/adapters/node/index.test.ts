@@ -189,32 +189,6 @@ describe("toNodeHandler on a plain node:http server", () => {
 		expect(unhandled).not.toHaveBeenCalled();
 	});
 
-	it("answers 413 for an oversized unfinished upload", async () => {
-		const endpoint = createEndpoint(
-			"/post",
-			{ method: "POST" },
-			async (ctx) => ctx.body,
-		);
-		const router = createRouter({ endpoint, ok }, { maxBodyBytes: 10 });
-		const port = await listen(toNodeHandler(router.handler));
-
-		const result = await request(port, {
-			method: "POST",
-			path: "/post",
-			headers: {
-				"content-type": "application/json",
-				"content-length": "100",
-			},
-			body: "{",
-			end: false,
-		});
-
-		expect(result.status).toBe(413);
-		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
-		expect((await request(port)).status).toBe(200);
-		expect(unhandled).not.toHaveBeenCalled();
-	});
-
 	it("closes the connection after 413 so keep-alive is not stalled", async () => {
 		const endpoint = createEndpoint(
 			"/post",
@@ -238,6 +212,7 @@ describe("toNodeHandler on a plain node:http server", () => {
 		});
 
 		expect(result.status).toBe(413);
+		expect(JSON.parse(result.body).code).toBe("PAYLOAD_TOO_LARGE");
 
 		const followUp = await request(port, { agent });
 		expect(followUp.status).toBe(200);

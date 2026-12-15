@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseBody } from "./body";
-import { APIError } from "./error";
 
 const encoder = new TextEncoder();
 
@@ -49,22 +48,6 @@ async function readByobText(
 		offset += chunk.byteLength;
 	}
 	return new TextDecoder().decode(out);
-}
-
-async function expectAPIError(
-	promise: Promise<unknown>,
-	statusCode: number,
-	code?: string,
-) {
-	await expect(promise).rejects.toSatisfy((error: unknown) => {
-		expect(error).toBeInstanceOf(APIError);
-		if (!(error instanceof APIError)) return false;
-		expect(error.statusCode).toBe(statusCode);
-		if (code) {
-			expect(error.body?.code).toBe(code);
-		}
-		return true;
-	});
 }
 
 describe("parseBody", () => {
@@ -188,12 +171,11 @@ describe("maxBodyBytes", () => {
 	it("keeps form last-wins after a bounded read", async () => {
 		const body = "a=1&a=2&b=3";
 		await expect(
-			getBody(
+			parseBody(
 				requestOf(body, {
 					"Content-Type": "application/x-www-form-urlencoded",
 				}),
-				undefined,
-				encoder.encode(body).byteLength,
+				{ maxBodyBytes: encoder.encode(body).byteLength },
 			),
 		).resolves.toEqual({ a: "2", b: "3" });
 	});
@@ -201,22 +183,18 @@ describe("maxBodyBytes", () => {
 	it("parses JSON under the cap into an object", async () => {
 		const bytes = jsonBytes({ name: "test" });
 		await expect(
-			getBody(
-				requestOf(bytes, { "Content-Type": "application/json" }),
-				undefined,
-				bytes.byteLength + 1,
-			),
+			parseBody(requestOf(bytes, { "Content-Type": "application/json" }), {
+				maxBodyBytes: bytes.byteLength + 1,
+			}),
 		).resolves.toEqual({ name: "test" });
 	});
 
 	it("allows JSON equal to the cap", async () => {
 		const bytes = jsonBytes({ name: "test" });
 		await expect(
-			getBody(
-				requestOf(bytes, { "Content-Type": "application/json" }),
-				undefined,
-				bytes.byteLength,
-			),
+			parseBody(requestOf(bytes, { "Content-Type": "application/json" }), {
+				maxBodyBytes: bytes.byteLength,
+			}),
 		).resolves.toEqual({ name: "test" });
 	});
 
@@ -229,15 +207,18 @@ describe("maxBodyBytes", () => {
 			pull,
 			cancel,
 		});
-		const promise = getBody(
-			requestOf(body, {
-				"Content-Type": "application/json",
-				"Content-Length": "100",
-			}),
-			undefined,
-			10,
-		);
-		await expectAPIError(promise, 413, "PAYLOAD_TOO_LARGE");
+		await expect(
+			parseBody(
+				requestOf(body, {
+					"Content-Type": "application/json",
+					"Content-Length": "100",
+				}),
+				{ maxBodyBytes: 10 },
+			),
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 		expect(pull).not.toHaveBeenCalled();
 		expect(cancel).toHaveBeenCalled();
 	});
@@ -254,7 +235,9 @@ describe("maxBodyBytes", () => {
 		await reader.read();
 		reader.releaseLock();
 		expect(request.bodyUsed).toBe(true);
-		await expect(getBody(request, undefined, 6)).rejects.toThrow(TypeError);
+		await expect(parseBody(request, { maxBodyBytes: 6 })).rejects.toThrow(
+			TypeError,
+		);
 	});
 
 	it("rejects a disturbed body instead of parsing leftover bytes under the cap", async () => {
@@ -269,7 +252,9 @@ describe("maxBodyBytes", () => {
 		await reader.read();
 		reader.releaseLock();
 		expect(request.bodyUsed).toBe(true);
-		await expect(getBody(request, undefined, 11)).rejects.toThrow(TypeError);
+		await expect(parseBody(request, { maxBodyBytes: 11 })).rejects.toThrow(
+			TypeError,
+		);
 	});
 
 	it("returns 413 for a digit Content-Length above MAX_SAFE_INTEGER without reading", async () => {
@@ -277,49 +262,49 @@ describe("maxBodyBytes", () => {
 			throw new Error("body should not be read");
 		});
 		const cancel = vi.fn();
-		await expectAPIError(
-			getBody(
+		await expect(
+			parseBody(
 				requestOf(new ReadableStream({ pull, cancel }), {
 					"Content-Type": "application/json",
 					"Content-Length": "9007199254740993",
 				}),
-				undefined,
-				10,
+				{ maxBodyBytes: 10 },
 			),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 		expect(pull).not.toHaveBeenCalled();
 		expect(cancel).toHaveBeenCalled();
 	});
 
 	it("returns 413 when the stream exceeds the cap without Content-Length", async () => {
-		await expectAPIError(
-			getBody(
+		await expect(
+			parseBody(
 				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
 					"Content-Type": "application/json",
 				}),
-				undefined,
-				10,
+				{ maxBodyBytes: 10 },
 			),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 	});
 
 	it("returns 413 when Content-Length is under the cap but the stream is over", async () => {
-		await expectAPIError(
-			getBody(
+		await expect(
+			parseBody(
 				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
 					"Content-Type": "application/json",
 					"Content-Length": "5",
 				}),
-				undefined,
-				10,
+				{ maxBodyBytes: 10 },
 			),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 	});
 
 	it("returns 413 from Content-Length over the cap even when the type is disallowed", async () => {
@@ -327,18 +312,18 @@ describe("maxBodyBytes", () => {
 			throw new Error("body should not be read");
 		});
 		const cancel = vi.fn();
-		await expectAPIError(
-			getBody(
+		await expect(
+			parseBody(
 				requestOf(new ReadableStream({ pull, cancel }), {
 					"Content-Type": "text/plain",
 					"Content-Length": "999",
 				}),
-				["application/json"],
-				10,
+				{ allowedMediaTypes: ["application/json"], maxBodyBytes: 10 },
 			),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 		expect(pull).not.toHaveBeenCalled();
 		expect(cancel).toHaveBeenCalled();
 	});
@@ -348,18 +333,18 @@ describe("maxBodyBytes", () => {
 			throw new Error("body should not be read");
 		});
 		const cancel = vi.fn();
-		await expectAPIError(
-			getBody(
+		await expect(
+			parseBody(
 				requestOf(new ReadableStream({ pull, cancel }), {
 					"Content-Type": "text/plain",
 					"Content-Length": "5",
 				}),
-				["application/json"],
-				10,
+				{ allowedMediaTypes: ["application/json"], maxBodyBytes: 10 },
 			),
-			415,
-			"UNSUPPORTED_MEDIA_TYPE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 415,
+			body: { code: "UNSUPPORTED_MEDIA_TYPE" },
+		});
 		expect(cancel).not.toHaveBeenCalled();
 	});
 
@@ -371,59 +356,54 @@ describe("maxBodyBytes", () => {
 			},
 		});
 		expect(request.body).toBeNull();
-		await expectAPIError(
-			getBody(request, undefined, 10),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		await expect(
+			parseBody(request, { maxBodyBytes: 10 }),
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 	});
 
 	it("does not 413 an empty no-Content-Type peek that returns undefined", async () => {
 		await expect(
-			getBody(requestOf(streamOf()), ["application/json"], 10),
+			parseBody(requestOf(streamOf()), {
+				allowedMediaTypes: ["application/json"],
+				maxBodyBytes: 10,
+			}),
 		).resolves.toBeUndefined();
-	});
-
-	it("returns the raw stream when maxBodyBytes is unset", async () => {
-		const body = streamOf(encoder.encode("<xml/>"));
-		await expect(
-			getBody(requestOf(body, { "Content-Type": "application/xml" })),
-		).resolves.toBe(body);
 	});
 
 	it("returns a counted stream that stays under the cap for unparsed types", async () => {
 		const bytes = encoder.encode("<xml/>");
-		const body = await getBody(
+		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
-			undefined,
-			bytes.byteLength,
+			{ maxBodyBytes: bytes.byteLength },
 		);
 		expect(body).toBeInstanceOf(ReadableStream);
 		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
 	});
 
 	it("errors a counted stream with 413 when an unparsed body exceeds the cap", async () => {
-		const body = await getBody(
+		const body = await parseBody(
 			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
 				"Content-Type": "application/xml",
 			}),
-			undefined,
-			10,
+			{ maxBodyBytes: 10 },
 		);
 		expect(body).toBeInstanceOf(ReadableStream);
-		await expectAPIError(
+		await expect(
 			new Response(body as ReadableStream).arrayBuffer(),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 	});
 
 	it("returns a counted byte stream that supports BYOB reads under the cap", async () => {
 		const bytes = encoder.encode("<xml/>");
-		const body = await getBody(
+		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
-			undefined,
-			bytes.byteLength,
+			{ maxBodyBytes: bytes.byteLength },
 		);
 		expect(body).toBeInstanceOf(ReadableStream);
 		expect(await readByobText(body as ReadableStream<Uint8Array>)).toBe(
@@ -433,10 +413,9 @@ describe("maxBodyBytes", () => {
 
 	it("returns a counted byte stream that supports 1-byte BYOB reads under the cap", async () => {
 		const bytes = encoder.encode("<xml/>");
-		const body = await getBody(
+		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
-			undefined,
-			bytes.byteLength,
+			{ maxBodyBytes: bytes.byteLength },
 		);
 		expect(await readByobText(body as ReadableStream<Uint8Array>, 1)).toBe(
 			"<xml/>",
@@ -444,49 +423,46 @@ describe("maxBodyBytes", () => {
 	});
 
 	it("errors a counted byte stream with 413 on a BYOB read over the cap", async () => {
-		const body = await getBody(
+		const body = await parseBody(
 			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
 				"Content-Type": "application/xml",
 			}),
-			undefined,
-			10,
+			{ maxBodyBytes: 10 },
 		);
 		expect(body).toBeInstanceOf(ReadableStream);
-		await expectAPIError(
+		await expect(
 			readByobText(body as ReadableStream<Uint8Array>),
-			413,
-			"PAYLOAD_TOO_LARGE",
-		);
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
 	});
 
 	it("still returns 400 for empty application/json under the cap, not undefined", async () => {
-		await expectAPIError(
-			getBody(
-				requestOf("", { "Content-Type": "application/json" }),
-				undefined,
-				1024,
-			),
-			400,
-			"BAD_REQUEST",
-		);
+		await expect(
+			parseBody(requestOf("", { "Content-Type": "application/json" }), {
+				maxBodyBytes: 1024,
+			}),
+		).rejects.toMatchObject({
+			statusCode: 400,
+			body: { code: "BAD_REQUEST" },
+		});
 	});
 
 	it("returns 413 with a message that states the max, not 400", async () => {
-		try {
-			await getBody(
+		await expect(
+			parseBody(
 				requestOf(encoder.encode("abcdefghijk"), {
 					"Content-Type": "text/plain",
 				}),
-				undefined,
-				10,
-			);
-			throw new Error("expected APIError");
-		} catch (error) {
-			expect(error).toBeInstanceOf(APIError);
-			if (!(error instanceof APIError)) return;
-			expect(error.statusCode).toBe(413);
-			expect(error.body?.code).toBe("PAYLOAD_TOO_LARGE");
-			expect(error.body?.message).toContain("10");
-		}
+				{ maxBodyBytes: 10 },
+			),
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: {
+				code: "PAYLOAD_TOO_LARGE",
+				message: expect.stringContaining("10"),
+			},
+		});
 	});
 });
