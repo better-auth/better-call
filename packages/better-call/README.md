@@ -635,7 +635,7 @@ const router = createRouter({
 **onRoute**: Runs after a route matches and before the body is parsed. It receives the current `Request` and the matched route (`path`, `method`, `params`, and endpoint `options` such as `disableBody` and `maxBodyBytes`). It does not run on 404s or when an endpoint is invoked as a function.
 
 - Returning a `Response` skips parse, middleware, and the handler. The response then passes through `onResponse`.
-- Returning a `Request` replaces the request used for parsing and the handler.
+- Returning a `Request` replaces the request used for query parsing, the handler, `onResponse`, and `onError`. The matched route is not recomputed.
 - Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
 - Do not read `request.body` here; that consumes the stream before parse.
 

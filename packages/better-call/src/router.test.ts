@@ -1882,6 +1882,81 @@ describe("onRoute callback", () => {
 		expect(await response.json()).toEqual({ from: "onRoute" });
 	});
 
+	it("uses query values from a Request returned from onRoute", async () => {
+		const endpoint = createEndpoint(
+			"/search",
+			{
+				method: "GET",
+				query: z.object({
+					q: z.string(),
+				}),
+			},
+			async (c) => c.query,
+		);
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRoute: (request) => {
+					const url = new URL(request.url);
+					url.searchParams.set("q", "rewritten");
+					return new Request(url, request);
+				},
+			},
+		);
+
+		const response = await router.handler(
+			new Request("http://localhost/search"),
+		);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ q: "rewritten" });
+	});
+
+	it("passes a Request returned from onRoute to onResponse and onError", async () => {
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const rewritten = new Request("http://localhost/?from=onRoute");
+		const onResponse = vi.fn();
+		const onError = vi.fn();
+		const error = new Error("handler failed");
+		const endpoint = createEndpoint("/", { method: "GET" }, async () => {
+			throw error;
+		});
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRoute: () => rewritten,
+				onResponse,
+				onError,
+			},
+		);
+
+		const response = await router.handler(new Request("http://localhost/"));
+		expect(response.status).toBe(500);
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error, rewritten);
+		expect(onResponse).toHaveBeenCalledExactlyOnceWith(response, rewritten);
+		log.mockRestore();
+	});
+
+	it("passes undefined trailing wildcard params to onRoute", async () => {
+		const onRoute = vi.fn();
+		const endpoint = createEndpoint(
+			"/files/*",
+			{ method: "GET" },
+			async () => "ok",
+		);
+		const router = createRouter({ endpoint }, { onRoute });
+
+		const response = await router.handler(
+			new Request("http://localhost/files"),
+		);
+		expect(response.status).toBe(200);
+		expect(onRoute).toHaveBeenCalledExactlyOnceWith(expect.any(Request), {
+			path: "/files/*",
+			method: "GET",
+			params: { "0": undefined },
+			options: endpoint.options,
+		});
+	});
+
 	it("receives the Request returned from onRequest", async () => {
 		const rewritten = new Request("http://localhost/post", {
 			method: "POST",

@@ -57,9 +57,10 @@ export interface RouterConfig {
 	 * Does not run on 404s or when an endpoint is invoked as a function.
 	 * Returning a `Response` skips parse, middleware, and the handler; the
 	 * response then passes through `onResponse`. Returning a `Request`
-	 * replaces the request used for parsing and the handler. Throwing
-	 * sends the error through `onError` and default error handling, and
-	 * the resulting error response passes through `onResponse`.
+	 * replaces the request used for query parsing, the handler,
+	 * `onResponse`, and `onError`. The matched route is not recomputed.
+	 * Throwing sends the error through `onError` and default error
+	 * handling, and the resulting error response passes through `onResponse`.
 	 *
 	 * The hook does not receive a body. Reading `request.body` here
 	 * consumes the stream before parse.
@@ -69,7 +70,7 @@ export interface RouterConfig {
 		route: {
 			path: string;
 			method: string;
-			params: Record<string, string>;
+			params: Record<string, string | undefined>;
 			/**
 			 * Matched endpoint options (`disableBody`, `maxBodyBytes`, …)
 			 */
@@ -252,7 +253,10 @@ export const createRouter = <
 		});
 	};
 
-	const processRequest = async (request: Request) => {
+	const processRequest = async (
+		request: Request,
+		setActiveRequest?: (request: Request) => void,
+	) => {
 		const url = new URL(request.url);
 		const pathname = url.pathname;
 		// Strip `basePath` only when it is a leading, "/"-boundary prefix of the
@@ -291,19 +295,6 @@ export const createRouter = <
 		if (!route?.data)
 			return new Response(null, { status: 404, statusText: "Not Found" });
 
-		const query: Record<string, string | string[]> = {};
-		url.searchParams.forEach((value, key) => {
-			if (key in query) {
-				if (Array.isArray(query[key])) {
-					(query[key] as string[]).push(value);
-				} else {
-					query[key] = [query[key] as string, value];
-				}
-			} else {
-				query[key] = value;
-			}
-		});
-
 		const handler = route.data;
 
 		const onRouteRes = await config?.onRoute?.(request, {
@@ -316,6 +307,26 @@ export const createRouter = <
 			return onRouteRes;
 		}
 		const routedRequest = isRequest(onRouteRes) ? onRouteRes : request;
+		if (routedRequest !== request) {
+			setActiveRequest?.(routedRequest);
+		}
+
+		const query: Record<string, string | string[]> = {};
+		const queryParams =
+			routedRequest === request
+				? url.searchParams
+				: new URL(routedRequest.url).searchParams;
+		queryParams.forEach((value, key) => {
+			if (key in query) {
+				if (Array.isArray(query[key])) {
+					(query[key] as string[]).push(value);
+				} else {
+					query[key] = [query[key] as string, value];
+				}
+			} else {
+				query[key] = value;
+			}
+		});
 
 		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
 		const allowedMediaTypes =
@@ -369,7 +380,9 @@ export const createRouter = <
 				if (isRequest(onReq)) {
 					activeRequest = onReq;
 				}
-				response = await processRequest(activeRequest);
+				response = await processRequest(activeRequest, (nextRequest) => {
+					activeRequest = nextRequest;
+				});
 			} catch (error) {
 				response = await handleError(error, activeRequest);
 			}
