@@ -60,15 +60,14 @@ export interface EndpointBaseOptions {
 	 */
 	maxBodyBytes?: number;
 	/**
-	 * Content-Type parsers for this endpoint.
+	 * Replace how this endpoint parses specific Content-Types.
 	 *
-	 * Keys are MIME types without parameters. Each key replaces the
+	 * Keys are media types without parameters. Each key replaces the
 	 * built-in or router parser for that type only. `*+json` types stay
 	 * on the built-in JSON parser unless that exact type is set.
 	 *
-	 * The return value becomes `ctx.body`. Do not read `request.body`.
-	 * `allowedMediaTypes` and `maxBodyBytes` still apply. Has no effect
-	 * when `disableBody` is true.
+	 * The return value is `ctx.body`. Do not read `request.body`.
+	 * Has no effect when `disableBody` is true.
 	 */
 	parsers?: Record<string, BodyParser>;
 	/**

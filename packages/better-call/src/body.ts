@@ -4,10 +4,10 @@ import { isAPIError } from "./utils";
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 /**
- * Custom Content-Type parser. The return value becomes `ctx.body`.
+ * Parse a request body for a Content-Type registered in `parsers`.
  *
- * `contentType` is the MIME type without parameters. `text` is UTF-8 of
- * `bytes`. Do not read `request.body`.
+ * `contentType` has no parameters. `text` is UTF-8 of `bytes`.
+ * Do not read `request.body`.
  */
 export type BodyParser = (input: {
 	request: Request;

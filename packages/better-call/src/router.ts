@@ -100,16 +100,15 @@ export interface RouterConfig {
 	 */
 	maxBodyBytes?: number;
 	/**
-	 * Content-Type parsers for every route on this router.
+	 * Replace how this router parses specific Content-Types.
 	 *
-	 * Keys are MIME types without parameters. Each key replaces the
+	 * Keys are media types without parameters. Each key replaces the
 	 * built-in parser for that type only. Endpoint `parsers` overlay
 	 * the same keys for that route. `*+json` types stay on the built-in
 	 * JSON parser unless that exact type is set.
 	 *
-	 * The return value becomes `ctx.body`. Do not read `request.body`.
-	 * `allowedMediaTypes` and `maxBodyBytes` still apply. Has no effect
-	 * when `disableBody` is true.
+	 * The return value is `ctx.body`. Do not read `request.body`.
+	 * Has no effect when `disableBody` is true.
 	 */
 	parsers?: Record<string, BodyParser>;
 	/**

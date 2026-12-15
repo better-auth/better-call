@@ -205,7 +205,7 @@ By default, all media types are accepted, but only a handful of them have a buil
 - `application/stream` is parsed as [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 - Any other media type that is not recognized is returned as a [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 
-Use [`parsers`](#body-parsers) to override a built-in type or to parse a type that is not in this list.
+See [`parsers`](#body-parsers) if you need a different shape for one of these types, or to parse a type that is not in this list.
 
 Similarly, returning a supported type from a handler will properly serialize it with the correct `Content-Type` as specified above.
 
@@ -215,7 +215,7 @@ You can restrict which media types (MIME types) are allowed for request bodies u
 
 When a request is made with a disallowed media type, the endpoint will return a `415 Unsupported Media Type` error.
 
-> *Note*: `allowedMediaTypes` only restricts which types may be parsed. It does not add parsers. A listed parser still does not run for a type that is not allowed.
+> *Note*: Please note that using this option won't add parsing support for new media types. It only restricts which types may be parsed, including types you handle with [`parsers`](#body-parsers).
 
 **Router-level configuration:**
 
@@ -329,11 +329,11 @@ const createItem = createEndpoint("/item", {
 
 #### Body parsers
 
-Override how a Content-Type becomes `ctx.body` with `parsers` on the router, an endpoint, or both. Types you do not list keep the [built-in parser](#media-types). An endpoint entry replaces that type for the route only; other types and sibling routes are unchanged.
+Use `parsers` when a built-in type should produce a different `ctx.body`, or when you want to parse a type that has no builtin. You can set it on the router, an endpoint, or both. Endpoint entries apply to that route only; types you do not list keep the [built-in parser](#media-types).
 
-Keys are MIME types without parameters (`application/json`, not `application/json; charset=utf-8`). Charset and other parameters are ignored when matching. Structured JSON types such as `application/scim+json` keep the built-in JSON parser unless you register that exact type.
+Keys are media types without parameters, so `application/json; charset=utf-8` matches `application/json`. A suffix like `application/scim+json` still uses the built-in JSON parser unless you add that exact type.
 
-The function receives `{ request, contentType, text, bytes }` and its return value is `ctx.body`. Do not read `request.body`. `allowedMediaTypes` and `maxBodyBytes` still apply (`415` / `413`). `disableBody` skips parsing.
+The parser receives `{ request, contentType, text, bytes }` and its return value is `ctx.body`. The body has already been read, so do not read `request.body` again. `allowedMediaTypes` and `maxBodyBytes` still apply. `disableBody` skips parsing.
 
 ```ts
 const token = createEndpoint("/token", {
