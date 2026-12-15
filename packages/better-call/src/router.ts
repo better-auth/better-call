@@ -52,16 +52,17 @@ export interface RouterConfig {
 	 */
 	onRequest?: (request: Request) => any | Promise<any>;
 	/**
-	 * A callback to run after a route matches and before the body is parsed.
+	 * A callback to run after a route matches.
 	 *
 	 * Does not run on 404s or when an endpoint is invoked as a function.
-	 * Returning a `Response` skips parse, middleware, and the handler; the
-	 * response then passes through `onResponse`. Throwing sends the error
-	 * through `onError` and default error handling, and the resulting
-	 * error response passes through `onResponse`.
+	 * Returning a `Response` skips middleware and the handler without
+	 * reading the request body; the response then passes through
+	 * `onResponse`. Throwing sends the error through `onError` and
+	 * default error handling, and the resulting error response passes
+	 * through `onResponse`.
 	 *
-	 * The hook does not receive a body. Reading `request.body` here
-	 * consumes the stream before parse.
+	 * Do not read `request.body`; that consumes the body the handler
+	 * would use.
 	 */
 	onRoute?: (
 		request: Request,
@@ -69,9 +70,6 @@ export interface RouterConfig {
 			path: string;
 			method: string;
 			params: Record<string, string | undefined>;
-			/**
-			 * Matched endpoint options (`disableBody`, `maxBodyBytes`, …)
-			 */
 			options: EndpointOptions;
 		},
 	) => Response | void | Promise<Response | void>;

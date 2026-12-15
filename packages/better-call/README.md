@@ -632,11 +632,23 @@ const router = createRouter({
 - Returning a `Request` replaces the request passed to route handling, `onResponse`, and `onError`.
 - Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
 
-**onRoute**: Runs after a route matches and before the body is parsed. It receives the current `Request` and the matched route (`path`, `method`, `params`, and endpoint `options` such as `disableBody` and `maxBodyBytes`). It does not run on 404s or when an endpoint is invoked as a function.
+**onRoute**: Runs after a route matches. It receives the request and the matched route (`path`, `method`, `params`, and endpoint `options`). It does not run on 404s or when an endpoint is invoked as a function.
 
-- Returning a `Response` skips parse, middleware, and the handler. The response then passes through `onResponse`.
+- Returning a `Response` skips middleware and the handler without reading the request body. The response then passes through `onResponse`.
 - Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
-- Do not read `request.body` here; that consumes the stream before parse.
+- Do not read `request.body`; that consumes the body the handler would use.
+
+```ts
+const router = createRouter({
+    createItem
+}, {
+    onRoute(request, route) {
+        if (route.path === "/item" && !request.headers.get("authorization")) {
+            return new Response(null, { status: 401 })
+        }
+    }
+})
+```
 
 **onResponse**: Runs before returning a response for endpoint results, responses returned from `onRoute`, and for error responses produced from `onRequest`, `onRoute`, middleware, or endpoints.
 
