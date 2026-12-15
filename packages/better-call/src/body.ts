@@ -73,11 +73,7 @@ export async function parseBody(
 				// Some runtimes give a request without content an empty stream instead of a null body.
 				const reader = request.body.getReader();
 				const first = await reader.read().catch(() => null);
-				try {
-					reader.releaseLock();
-				} catch {
-					// already closed
-				}
+				reader.releaseLock();
 				if (first?.done) {
 					return undefined;
 				}

@@ -31,8 +31,7 @@ export function toNodeHandler(handler: Router["handler"]) {
 		}
 		try {
 			const response = await handler(request);
-			await setResponse(res, response);
-			return;
+			return await setResponse(res, response);
 		} catch (error) {
 			closeUnreadNodeRequest(req, res);
 			if (typeof next === "function") {
