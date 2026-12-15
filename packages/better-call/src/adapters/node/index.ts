@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Router } from "../../router.js";
-import { isAPIError } from "../../utils";
-import { getRequest, kNodeBodyCancelled, setResponse } from "./request";
+import { closeUnreadNodeRequest, getRequest, setResponse } from "./request";
 
 const getProtocol = (req: IncomingMessage): "http" | "https" => {
 	const raw = req.headers["x-forwarded-proto"];
@@ -13,40 +12,6 @@ const getProtocol = (req: IncomingMessage): "http" | "https" => {
 	return (req.socket as { encrypted?: boolean } | undefined)?.encrypted
 		? "https"
 		: "http";
-};
-
-const shouldCloseUnreadOversize = (
-	req: IncomingMessage,
-	response?: Response,
-	error?: unknown,
-) => {
-	if (kNodeBodyCancelled in req) {
-		return true;
-	}
-	if (req.complete || req.destroyed) {
-		return false;
-	}
-	if (response?.status === 413) {
-		return true;
-	}
-	return isAPIError(error) && error.statusCode === 413;
-};
-
-const closeUnreadOversizeBody = (req: IncomingMessage, res: ServerResponse) => {
-	if (req.destroyed) {
-		return;
-	}
-	const destroy = () => {
-		if (!req.destroyed) {
-			req.destroy();
-		}
-	};
-	if (res.writableFinished) {
-		destroy();
-	} else {
-		res.once("finish", destroy);
-		res.once("close", destroy);
-	}
 };
 
 export function toNodeHandler(handler: Router["handler"]) {
@@ -66,24 +31,11 @@ export function toNodeHandler(handler: Router["handler"]) {
 		}
 		try {
 			const response = await handler(request);
-			const closeUnread = shouldCloseUnreadOversize(req, response);
-			if (closeUnread && !res.headersSent) {
-				res.setHeader("Connection", "close");
-			}
 			await setResponse(res, response);
-			if (closeUnread) {
-				closeUnreadOversizeBody(req, res);
-			}
 			return;
 		} catch (error) {
-			const closeUnread = shouldCloseUnreadOversize(req, undefined, error);
-			if (closeUnread && !res.headersSent) {
-				res.setHeader("Connection", "close");
-			}
+			closeUnreadNodeRequest(req, res);
 			if (typeof next === "function") {
-				if (closeUnread) {
-					closeUnreadOversizeBody(req, res);
-				}
 				next(error);
 				return;
 			}
@@ -92,9 +44,6 @@ export function toNodeHandler(handler: Router["handler"]) {
 				res.destroy();
 			} else {
 				res.writeHead(500).end();
-			}
-			if (closeUnread) {
-				closeUnreadOversizeBody(req, res);
 			}
 		}
 	};
