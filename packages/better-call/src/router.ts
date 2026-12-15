@@ -56,11 +56,9 @@ export interface RouterConfig {
 	 *
 	 * Does not run on 404s or when an endpoint is invoked as a function.
 	 * Returning a `Response` skips parse, middleware, and the handler; the
-	 * response then passes through `onResponse`. Returning a `Request`
-	 * replaces the request used for query parsing, the handler,
-	 * `onResponse`, and `onError`. The matched route is not recomputed.
-	 * Throwing sends the error through `onError` and default error
-	 * handling, and the resulting error response passes through `onResponse`.
+	 * response then passes through `onResponse`. Throwing sends the error
+	 * through `onError` and default error handling, and the resulting
+	 * error response passes through `onResponse`.
 	 *
 	 * The hook does not receive a body. Reading `request.body` here
 	 * consumes the stream before parse.
@@ -76,7 +74,7 @@ export interface RouterConfig {
 			 */
 			options: EndpointOptions;
 		},
-	) => Request | Response | void | Promise<Request | Response | void>;
+	) => Response | void | Promise<Response | void>;
 	/**
 	 * A callback to run when an error is thrown in `onRequest`, `onRoute`,
 	 * middleware, an endpoint, or `onResponse`.
@@ -253,10 +251,7 @@ export const createRouter = <
 		});
 	};
 
-	const processRequest = async (
-		request: Request,
-		setActiveRequest?: (request: Request) => void,
-	) => {
+	const processRequest = async (request: Request) => {
 		const url = new URL(request.url);
 		const pathname = url.pathname;
 		// Strip `basePath` only when it is a leading, "/"-boundary prefix of the
@@ -306,17 +301,8 @@ export const createRouter = <
 		if (onRouteRes instanceof Response) {
 			return onRouteRes;
 		}
-		const routedRequest = isRequest(onRouteRes) ? onRouteRes : request;
-		if (routedRequest !== request) {
-			setActiveRequest?.(routedRequest);
-		}
-
 		const query: Record<string, string | string[]> = {};
-		const queryParams =
-			routedRequest === request
-				? url.searchParams
-				: new URL(routedRequest.url).searchParams;
-		queryParams.forEach((value, key) => {
+		url.searchParams.forEach((value, key) => {
 			if (key in query) {
 				if (Array.isArray(query[key])) {
 					(query[key] as string[]).push(value);
@@ -333,16 +319,14 @@ export const createRouter = <
 			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
 		const context = {
 			path,
-			method: routedRequest.method as "GET",
-			headers: routedRequest.headers,
+			method: request.method as "GET",
+			headers: request.headers,
 			params: route.params ? { ...route.params } : {},
-			request: routedRequest,
+			request: request,
 			body: handler.options.disableBody
 				? undefined
 				: await parseBody(
-						handler.options.cloneRequest
-							? routedRequest.clone()
-							: routedRequest,
+						handler.options.cloneRequest ? request.clone() : request,
 						{ allowedMediaTypes },
 					),
 			query,
@@ -380,9 +364,7 @@ export const createRouter = <
 				if (isRequest(onReq)) {
 					activeRequest = onReq;
 				}
-				response = await processRequest(activeRequest, (nextRequest) => {
-					activeRequest = nextRequest;
-				});
+				response = await processRequest(activeRequest);
 			} catch (error) {
 				response = await handleError(error, activeRequest);
 			}

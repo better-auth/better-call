@@ -1806,7 +1806,7 @@ describe("onRoute callback", () => {
 		const router = createRouter(
 			{ endpoint },
 			{
-				onRoute: () => early,
+				onRoute: async () => early,
 				onResponse,
 				routerMiddleware: [{ path: "/post", middleware }],
 			},
@@ -1852,88 +1852,6 @@ describe("onRoute callback", () => {
 		expect(await response.text()).toBe("blocked");
 		expect(request.bodyUsed).toBe(false);
 		expect(endpointSpy).not.toHaveBeenCalled();
-	});
-
-	it("parses the body of a Request returned from onRoute", async () => {
-		const endpoint = createEndpoint(
-			"/post",
-			{ method: "POST" },
-			async (c) => c.body,
-		);
-		const router = createRouter(
-			{ endpoint },
-			{
-				onRoute: () =>
-					new Request("http://localhost/post", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ from: "onRoute" }),
-					}),
-			},
-		);
-
-		const response = await router.handler(
-			new Request("http://localhost/post", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ from: "original" }),
-			}),
-		);
-		expect(await response.json()).toEqual({ from: "onRoute" });
-	});
-
-	it("uses query values from a Request returned from onRoute", async () => {
-		const endpoint = createEndpoint(
-			"/search",
-			{
-				method: "GET",
-				query: z.object({
-					q: z.string(),
-				}),
-			},
-			async (c) => c.query,
-		);
-		const router = createRouter(
-			{ endpoint },
-			{
-				onRoute: (request) => {
-					const url = new URL(request.url);
-					url.searchParams.set("q", "rewritten");
-					return new Request(url, request);
-				},
-			},
-		);
-
-		const response = await router.handler(
-			new Request("http://localhost/search"),
-		);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ q: "rewritten" });
-	});
-
-	it("passes a Request returned from onRoute to onResponse and onError", async () => {
-		const log = vi.spyOn(console, "error").mockImplementation(() => {});
-		const rewritten = new Request("http://localhost/?from=onRoute");
-		const onResponse = vi.fn();
-		const onError = vi.fn();
-		const error = new Error("handler failed");
-		const endpoint = createEndpoint("/", { method: "GET" }, async () => {
-			throw error;
-		});
-		const router = createRouter(
-			{ endpoint },
-			{
-				onRoute: () => rewritten,
-				onResponse,
-				onError,
-			},
-		);
-
-		const response = await router.handler(new Request("http://localhost/"));
-		expect(response.status).toBe(500);
-		expect(onError).toHaveBeenCalledExactlyOnceWith(error, rewritten);
-		expect(onResponse).toHaveBeenCalledExactlyOnceWith(response, rewritten);
-		log.mockRestore();
 	});
 
 	it("passes undefined trailing wildcard params to onRoute", async () => {
