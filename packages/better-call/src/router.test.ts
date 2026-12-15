@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getRequest } from "./adapters/node/request";
-import type { Endpoint } from "./endpoint";
+import type { BodyParser, Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import { APIError, BetterCallError } from "./error";
 import { createMiddleware } from "./middleware";
@@ -1440,6 +1440,239 @@ describe("error handling", () => {
 			);
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({ hasBody: false });
+		});
+	});
+
+	describe("parsers", () => {
+		const parseUrlencodedRepeats: BodyParser = ({ text }) => {
+			const params = new URLSearchParams(text);
+			const result: Record<string, string | string[]> = {};
+			for (const key of new Set(params.keys())) {
+				const all = params.getAll(key);
+				result[key] = all.length > 1 ? all : all[0]!;
+			}
+			return result;
+		};
+
+		const formRequest = (path: string, body = "a=1&a=2&b=3") =>
+			new Request(`http://localhost${path}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+				},
+				body,
+			});
+
+		it("lets a route override one content type without changing a sibling route", async () => {
+			const token = createEndpoint(
+				"/token",
+				{
+					method: "POST",
+					parsers: {
+						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+					},
+				},
+				async (c) => c.body,
+			);
+			const login = createEndpoint(
+				"/login",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter({ token, login });
+			const tokenResponse = await router.handler(formRequest("/token"));
+			const loginResponse = await router.handler(formRequest("/login"));
+			expect(tokenResponse.status).toBe(200);
+			expect(await tokenResponse.json()).toEqual({ a: ["1", "2"], b: "3" });
+			expect(loginResponse.status).toBe(200);
+			expect(await loginResponse.json()).toEqual({ a: "2", b: "3" });
+		});
+
+		it("inherits a router parser and lets the endpoint override that type", async () => {
+			const inherited = createEndpoint(
+				"/inherited",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const overridden = createEndpoint(
+				"/overridden",
+				{
+					method: "POST",
+					parsers: {
+						"application/x-www-form-urlencoded": ({ text }) => ({
+							raw: text,
+						}),
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter(
+				{ inherited, overridden },
+				{
+					parsers: {
+						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+					},
+				},
+			);
+			const inheritedResponse = await router.handler(formRequest("/inherited"));
+			const overriddenResponse = await router.handler(
+				formRequest("/overridden"),
+			);
+			expect(await inheritedResponse.json()).toEqual({
+				a: ["1", "2"],
+				b: "3",
+			});
+			expect(await overriddenResponse.json()).toEqual({ raw: "a=1&a=2&b=3" });
+		});
+
+		it("replaces only the overridden type on a route", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					parsers: {
+						"application/json": ({ text }) => ({ raw: text }),
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint });
+			const jsonResponse = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: '{"name":"test"}',
+				}),
+			);
+			const formResponse = await router.handler(formRequest("/post"));
+			expect(await jsonResponse.json()).toEqual({ raw: '{"name":"test"}' });
+			expect(await formResponse.json()).toEqual({ a: "2", b: "3" });
+		});
+
+		it("does not call a custom JSON parser when disableBody is set", async () => {
+			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					disableBody: true,
+					parsers: {
+						"application/json": parser,
+					},
+				},
+				async (c) => ({ hasBody: c.body !== undefined }),
+			);
+			const router = createRouter({ endpoint });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "test" }),
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ hasBody: false });
+			expect(parser).not.toHaveBeenCalled();
+		});
+
+		it("returns 413 over maxBodyBytes without invoking the custom parser", async () => {
+			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					parsers: {
+						"application/json": parser,
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "abcdefghij" }),
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+			expect(parser).not.toHaveBeenCalled();
+		});
+
+		it("returns 415 for a type not in allowedMediaTypes without invoking the parser", async () => {
+			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					parsers: {
+						"text/plain": parser,
+					},
+					metadata: {
+						allowedMediaTypes: ["application/json"],
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "text/plain" },
+					body: "hello",
+				}),
+			);
+			expect(response.status).toBe(415);
+			expect(parser).not.toHaveBeenCalled();
+		});
+
+		it("still returns 400 for invalid JSON with the default parser", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: "{",
+				}),
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				code: "BAD_REQUEST",
+				message: "Invalid JSON in request body",
+			});
+		});
+
+		it("matches a charset in Content-Type to the bare parser key", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					parsers: {
+						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+					},
+					body: "a=1&a=2",
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ a: ["1", "2"] });
 		});
 	});
 });

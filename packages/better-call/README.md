@@ -205,6 +205,8 @@ By default, all media types are accepted, but only a handful of them have a buil
 - `application/stream` is parsed as [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 - Any other media type that is not recognized is returned as a [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 
+Use [`parsers`](#body-parsers) to override a built-in type or to parse a type that is not in this list.
+
 Similarly, returning a supported type from a handler will properly serialize it with the correct `Content-Type` as specified above.
 
 #### Allowed Media Types
@@ -213,7 +215,7 @@ You can restrict which media types (MIME types) are allowed for request bodies u
 
 When a request is made with a disallowed media type, the endpoint will return a `415 Unsupported Media Type` error.
 
-> *Note*: Please note that using this option won't add parsing support for new media types, it only restricts the media types that are already supported.
+> *Note*: `allowedMediaTypes` only restricts which types may be parsed. It does not add parsers. A custom parser for a type that is not allowed never runs.
 
 **Router-level configuration:**
 
@@ -323,6 +325,33 @@ const createItem = createEndpoint("/item", {
         }
     }
 })
+```
+
+#### Body parsers
+
+`parsers` maps a Content-Type to a function that produces `ctx.body`. Set it on the router, an endpoint, or both. Types you do not list keep the [built-in parser](#media-types), or the router parser if one is set. Omit `parsers` and nothing changes.
+
+Endpoint keys overlay the router map: `parsers["application/json"]` on a route replaces JSON for that route only. Form on that route, and JSON on sibling routes, stay as they were.
+
+**Matching.** Keys are MIME types without parameters (`application/json`, not `application/json; charset=utf-8`). The first Content-Type token is lowercased, trimmed, and matched exactly. Structured suffixes such as `application/scim+json` keep the built-in JSON parser unless that exact type is registered.
+
+**Order.** If `maxBodyBytes` is set and `Content-Length` exceeds the cap, the request returns `413` before the type is checked. Disallowed types then return `415` without calling the parser. Remaining bodies are read under `maxBodyBytes` (`413` if the stream exceeds the cap, before the parser). The parser receives `{ request, contentType, text, bytes }` — `text` is UTF-8 of `bytes` — and its return value is `ctx.body`. Do not read `request.body` again. `disableBody: true` skips this stage: `ctx.body` is unset and parsers do not run.
+
+```ts
+const token = createEndpoint("/token", {
+    method: "POST",
+    parsers: {
+        "application/x-www-form-urlencoded": ({ text }) => {
+            const params = new URLSearchParams(text)
+            const body: Record<string, string | string[]> = {}
+            for (const key of new Set(params.keys())) {
+                const all = params.getAll(key)
+                body[key] = all.length > 1 ? all : all[0]!
+            }
+            return body
+        },
+    },
+}, async (ctx) => ctx.body)
 ```
 
 #### Require Headers

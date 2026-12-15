@@ -1,3 +1,4 @@
+import type { BodyParser } from "./body";
 import type {
 	InferBody,
 	InferHeaders,
@@ -18,6 +19,8 @@ import type { OpenAPIParameter, OpenAPISchemaType } from "./openapi";
 import type { StandardSchemaV1 } from "./standard-schema";
 import { toResponse } from "./to-response";
 import { assertMaxBodyBytes, isAPIError, tryCatch } from "./utils";
+
+export type { BodyParser };
 
 export interface EndpointBaseOptions {
 	/**
@@ -56,6 +59,18 @@ export interface EndpointBaseOptions {
 	 * as the HTTP response commits the status before the cap can run.
 	 */
 	maxBodyBytes?: number;
+	/**
+	 * Content-Type parsers for this endpoint.
+	 *
+	 * Keys are MIME types without parameters. Each key replaces the
+	 * built-in or router parser for that type only. `*+json` types stay
+	 * on the built-in JSON parser unless that exact type is set.
+	 *
+	 * Parsers run after the `maxBodyBytes` Content-Length check and
+	 * `allowedMediaTypes`. They must not read `request.body`. Has no
+	 * effect when `disableBody` is true.
+	 */
+	parsers?: Record<string, BodyParser>;
 	/**
 	 * Endpoint metadata
 	 */
