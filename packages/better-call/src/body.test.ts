@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getBody } from "./utils";
+import { parseBody } from "./body";
 
 const encoder = new TextEncoder();
 
@@ -24,16 +24,16 @@ const requestOf = (
 		duplex: "half",
 	});
 
-describe("getBody", () => {
+describe("parseBody", () => {
 	it("returns undefined when request.body is null", async () => {
 		const request = new Request("http://localhost/");
 		expect(request.body).toBeNull();
-		await expect(getBody(request)).resolves.toBeUndefined();
+		await expect(parseBody(request)).resolves.toBeUndefined();
 	});
 
 	it("throws 400 for empty application/json body", async () => {
 		await expect(
-			getBody(requestOf("", { "Content-Type": "application/json" })),
+			parseBody(requestOf("", { "Content-Type": "application/json" })),
 		).rejects.toMatchObject({
 			statusCode: 400,
 			body: {
@@ -45,7 +45,7 @@ describe("getBody", () => {
 
 	it("throws 400 for empty application/*+json body", async () => {
 		await expect(
-			getBody(
+			parseBody(
 				requestOf(streamOf(), {
 					"Content-Type": "application/scim+json",
 				}),
@@ -58,7 +58,7 @@ describe("getBody", () => {
 
 	it("throws 400 for invalid application/json", async () => {
 		await expect(
-			getBody(requestOf("{", { "Content-Type": "application/json" })),
+			parseBody(requestOf("{", { "Content-Type": "application/json" })),
 		).rejects.toMatchObject({
 			statusCode: 400,
 			body: { code: "BAD_REQUEST" },
@@ -67,7 +67,7 @@ describe("getBody", () => {
 
 	it("parses application/x-www-form-urlencoded with last-wins on repeated keys", async () => {
 		await expect(
-			getBody(
+			parseBody(
 				requestOf("a=1&a=2&b=3", {
 					"Content-Type": "application/x-www-form-urlencoded",
 				}),
@@ -77,7 +77,7 @@ describe("getBody", () => {
 
 	it("parses allowed JSON into an object", async () => {
 		await expect(
-			getBody(
+			parseBody(
 				requestOf(JSON.stringify({ name: "test" }), {
 					"Content-Type": "application/json",
 				}),
@@ -87,37 +87,39 @@ describe("getBody", () => {
 
 	it("parses text/plain as text", async () => {
 		await expect(
-			getBody(requestOf("hello", { "Content-Type": "text/plain" })),
+			parseBody(requestOf("hello", { "Content-Type": "text/plain" })),
 		).resolves.toBe("hello");
 	});
 
 	it("returns the raw stream for unparsed types", async () => {
 		const body = streamOf(encoder.encode("<xml/>"));
 		await expect(
-			getBody(requestOf(body, { "Content-Type": "application/xml" })),
+			parseBody(requestOf(body, { "Content-Type": "application/xml" })),
 		).resolves.toBe(body);
 	});
 
 	describe("allowedMediaTypes", () => {
 		it("returns undefined for empty stream with no Content-Type (peek; no 415)", async () => {
 			await expect(
-				getBody(requestOf(streamOf()), ["application/json"]),
+				parseBody(requestOf(streamOf()), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).resolves.toBeUndefined();
 		});
 
 		it("returns undefined for empty stream with no Content-Type and Content-Length: 0 (peek; no 415)", async () => {
 			await expect(
-				getBody(requestOf(streamOf(), { "Content-Length": "0" }), [
-					"application/json",
-				]),
+				parseBody(requestOf(streamOf(), { "Content-Length": "0" }), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).resolves.toBeUndefined();
 		});
 
 		it("throws 415 when bytes have no Content-Type and allowlist is set", async () => {
 			await expect(
-				getBody(requestOf(streamOf(encoder.encode("{}"))), [
-					"application/json",
-				]),
+				parseBody(requestOf(streamOf(encoder.encode("{}"))), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).rejects.toMatchObject({
 				statusCode: 415,
 				body: { code: "UNSUPPORTED_MEDIA_TYPE" },
@@ -126,9 +128,9 @@ describe("getBody", () => {
 
 		it("throws 415 when Content-Type is not in allowlist", async () => {
 			await expect(
-				getBody(requestOf("plain", { "Content-Type": "text/plain" }), [
-					"application/json",
-				]),
+				parseBody(requestOf("plain", { "Content-Type": "text/plain" }), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).rejects.toMatchObject({
 				statusCode: 415,
 				body: { code: "UNSUPPORTED_MEDIA_TYPE" },

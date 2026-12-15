@@ -4,12 +4,13 @@ import {
 	findAllRoutes,
 	findRoute,
 } from "rou3";
+import { parseBody } from "./body";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
 import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
-import { getBody, isAPIError, isRequest } from "./utils";
+import { isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
 	/**
@@ -289,9 +290,9 @@ export const createRouter = <
 			request: request,
 			body: handler.options.disableBody
 				? undefined
-				: await getBody(
+				: await parseBody(
 						handler.options.cloneRequest ? request.clone() : request,
-						allowedMediaTypes,
+						{ allowedMediaTypes },
 					),
 			query,
 			_flag: "router" as const,
