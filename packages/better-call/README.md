@@ -295,6 +295,8 @@ Limit request body size with `maxBodyBytes` on the router or an endpoint. Endpoi
 
 If omitted, bodies are not size-limited. When set, it must be a positive integer. Requests over the limit return `413 Payload Too Large`. The limit is not applied when `disableBody` is true.
 
+Parsed bodies (JSON, form, text, octet-stream, pdf/image/video) are checked while reading, so the handler sees a 413. Unparsed stream bodies are capped as they are read: the handler receives a byte stream, and exceeding the cap errors that stream with 413. Returning the stream as the response commits the status before the cap can run.
+
 **Router-level configuration:**
 
 ```ts

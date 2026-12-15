@@ -25,6 +25,32 @@ const requestOf = (
 		duplex: "half",
 	});
 
+async function readByobText(
+	stream: ReadableStream<Uint8Array>,
+	bufferSize = 16,
+) {
+	const reader = stream.getReader({ mode: "byob" });
+	const chunks: Uint8Array[] = [];
+	for (;;) {
+		const result = await reader.read(new Uint8Array(bufferSize));
+		if (result.done) {
+			break;
+		}
+		chunks.push(result.value.slice());
+	}
+	let total = 0;
+	for (const chunk of chunks) {
+		total += chunk.byteLength;
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder().decode(out);
+}
+
 async function expectAPIError(
 	promise: Promise<unknown>,
 	statusCode: number,
@@ -371,6 +397,44 @@ describe("maxBodyBytes", () => {
 		expect(body).toBeInstanceOf(ReadableStream);
 		await expectAPIError(
 			new Response(body as ReadableStream).arrayBuffer(),
+			413,
+			"PAYLOAD_TOO_LARGE",
+		);
+	});
+
+	it("returns a counted byte stream that supports BYOB reads under the cap", async () => {
+		const bytes = encoder.encode("<xml/>");
+		const body = await parseBody(
+			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
+			{ maxBodyBytes: bytes.byteLength },
+		);
+		expect(body).toBeInstanceOf(ReadableStream);
+		expect(await readByobText(body as ReadableStream<Uint8Array>)).toBe(
+			"<xml/>",
+		);
+	});
+
+	it("returns a counted byte stream that supports 1-byte BYOB reads under the cap", async () => {
+		const bytes = encoder.encode("<xml/>");
+		const body = await parseBody(
+			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
+			{ maxBodyBytes: bytes.byteLength },
+		);
+		expect(await readByobText(body as ReadableStream<Uint8Array>, 1)).toBe(
+			"<xml/>",
+		);
+	});
+
+	it("errors a counted byte stream with 413 on a BYOB read over the cap", async () => {
+		const body = await parseBody(
+			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
+				"Content-Type": "application/xml",
+			}),
+			{ maxBodyBytes: 10 },
+		);
+		expect(body).toBeInstanceOf(ReadableStream);
+		await expectAPIError(
+			readByobText(body as ReadableStream<Uint8Array>),
 			413,
 			"PAYLOAD_TOO_LARGE",
 		);

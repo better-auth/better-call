@@ -203,47 +203,128 @@ function limitedBody(
 	);
 }
 
+function ignoreIfStreamClosed(fn: () => void) {
+	try {
+		fn();
+	} catch {
+		// already closed, cancelled, or errored
+	}
+}
+
+function writeCountedChunk(
+	controller: ReadableByteStreamController,
+	chunk: Uint8Array,
+): Uint8Array | undefined {
+	const byob = controller.byobRequest;
+	const view = byob?.view;
+	if (byob && view && view.byteLength > 0) {
+		const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+		const n = Math.min(bytes.byteLength, chunk.byteLength);
+		bytes.set(chunk.subarray(0, n));
+		byob.respond(n);
+		if (n < chunk.byteLength) {
+			return chunk.slice(n);
+		}
+		return undefined;
+	}
+	controller.enqueue(chunk as Uint8Array<ArrayBuffer>);
+	return undefined;
+}
+
 function constrainCountedStream(
 	body: ReadableStream,
 	maxBodyBytes: number,
 	onLimit?: () => void,
 ) {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	let pending: Uint8Array | undefined;
 	let total = 0;
+	const rejectIfOver = (chunk: Uint8Array, fail: (error: unknown) => void) => {
+		total += chunk.byteLength;
+		if (total <= maxBodyBytes) {
+			return false;
+		}
+		void reader?.cancel().catch(() => {});
+		onLimit?.();
+		fail(payloadTooLarge(maxBodyBytes));
+		return true;
+	};
 	return new ReadableStream({
-		start() {
+		type: "bytes",
+		async start(controller) {
+			const fail = (error: unknown) =>
+				ignoreIfStreamClosed(() => controller.error(error));
 			reader = body.getReader();
+			let result: ReadableStreamReadResult<Uint8Array>;
+			try {
+				result = await reader.read();
+			} catch (error) {
+				fail(error);
+				return;
+			}
+			if (result.done) {
+				ignoreIfStreamClosed(() => controller.close());
+				return;
+			}
+			if (!result.value) {
+				return;
+			}
+			if (rejectIfOver(result.value, fail)) {
+				return;
+			}
+			pending = result.value;
 		},
 		async pull(controller) {
+			const close = () => ignoreIfStreamClosed(() => controller.close());
+			const fail = (error: unknown) =>
+				ignoreIfStreamClosed(() => controller.error(error));
+			const write = (chunk: Uint8Array) => {
+				try {
+					pending = writeCountedChunk(controller, chunk);
+					return true;
+				} catch (error) {
+					fail(error);
+					return false;
+				}
+			};
+
+			if (!pending || pending.byteLength === 0) {
+				close();
+				return;
+			}
+			const chunk = pending;
+			pending = undefined;
+			if (!write(chunk)) {
+				return;
+			}
+			if (pending) {
+				return;
+			}
 			if (!reader) {
-				controller.close();
+				close();
 				return;
 			}
 			let result: ReadableStreamReadResult<Uint8Array>;
 			try {
 				result = await reader.read();
 			} catch (error) {
-				controller.error(error);
+				fail(error);
 				return;
 			}
 			if (result.done) {
-				controller.close();
+				close();
 				return;
 			}
-			const value = result.value;
-			if (!value) {
+			if (!result.value) {
 				return;
 			}
-			total += value.byteLength;
-			if (total > maxBodyBytes) {
-				void reader.cancel().catch(() => {});
-				onLimit?.();
-				controller.error(payloadTooLarge(maxBodyBytes));
+			if (rejectIfOver(result.value, fail)) {
 				return;
 			}
-			controller.enqueue(value);
+			pending = result.value;
 		},
 		cancel() {
+			pending = undefined;
 			void reader?.cancel().catch(() => {});
 		},
 	});

@@ -52,6 +52,11 @@ export interface EndpointBaseOptions {
 	 *
 	 * Requests over the limit return a 413 error. Has no effect when
 	 * `disableBody` is true.
+	 *
+	 * Parsed bodies are checked while reading, so the handler sees 413.
+	 * Unparsed stream bodies are capped as they are read: exceeding the
+	 * cap errors that stream with 413. Returning the stream as the HTTP
+	 * response commits the status before the cap can run.
 	 */
 	maxBodyBytes?: number;
 	/**
