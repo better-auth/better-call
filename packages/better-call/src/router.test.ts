@@ -1797,18 +1797,26 @@ describe("onRoute callback", () => {
 	it("returns a Response without running the handler, middleware, or reading the body", async () => {
 		const early = new Response("blocked", { status: 401 });
 		const endpointSpy = vi.fn(async () => "ok");
-		const middlewareSpy = vi.fn(async () => undefined);
-		const endpoint = createEndpoint("/post", { method: "POST" }, endpointSpy);
-		const middleware = createMiddleware(async () => {
-			middlewareSpy();
+		const useSpy = vi.fn(async () => undefined);
+		const routerSpy = vi.fn(async () => undefined);
+		const useMiddleware = createMiddleware(async () => {
+			useSpy();
 		});
+		const routerMiddleware = createMiddleware(async () => {
+			routerSpy();
+		});
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST", use: [useMiddleware] },
+			endpointSpy,
+		);
 		const onResponse = vi.fn();
 		const router = createRouter(
 			{ endpoint },
 			{
 				onRoute: async () => early,
 				onResponse,
-				routerMiddleware: [{ path: "/post", middleware }],
+				routerMiddleware: [{ path: "/post", middleware: routerMiddleware }],
 			},
 		);
 		const request = new Request("http://localhost/post", {
@@ -1821,37 +1829,27 @@ describe("onRoute callback", () => {
 		expect(response).toBe(early);
 		expect(request.bodyUsed).toBe(false);
 		expect(endpointSpy).not.toHaveBeenCalled();
-		expect(middlewareSpy).not.toHaveBeenCalled();
+		expect(useSpy).not.toHaveBeenCalled();
+		expect(routerSpy).not.toHaveBeenCalled();
 		expect(onResponse).toHaveBeenCalledExactlyOnceWith(early, request);
 	});
 
-	it("skips parse on a disableBody route when returning a Response", async () => {
+	it("is not called when onRequest returns a Response", async () => {
+		const onRoute = vi.fn();
 		const endpointSpy = vi.fn(async () => "ok");
-		const endpoint = createEndpoint(
-			"/post",
-			{
-				method: "POST",
-				disableBody: true,
-			},
-			endpointSpy,
-		);
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
 		const router = createRouter(
 			{ endpoint },
 			{
-				onRoute: () => new Response("blocked", { status: 401 }),
+				onRequest: () => new Response("early", { status: 429 }),
+				onRoute,
 			},
 		);
-		const request = new Request("http://localhost/post", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ name: "secret" }),
-		});
 
-		const response = await router.handler(request);
-		expect(response.status).toBe(401);
-		expect(await response.text()).toBe("blocked");
-		expect(request.bodyUsed).toBe(false);
+		const response = await router.handler(new Request("http://localhost"));
+		expect(response.status).toBe(429);
 		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(onRoute).not.toHaveBeenCalled();
 	});
 
 	it("passes undefined trailing wildcard params to onRoute", async () => {
