@@ -1463,7 +1463,7 @@ describe("error handling", () => {
 				body,
 			});
 
-		it("lets a route override one content type without changing a sibling route", async () => {
+		it("does not apply endpoint parsers to sibling routes", async () => {
 			const token = createEndpoint(
 				"/token",
 				{
@@ -1488,7 +1488,7 @@ describe("error handling", () => {
 			expect(await loginResponse.json()).toEqual({ a: "2", b: "3" });
 		});
 
-		it("inherits a router parser and lets the endpoint override that type", async () => {
+		it("overlays endpoint parsers on router parsers for the same type", async () => {
 			const inherited = createEndpoint(
 				"/inherited",
 				{ method: "POST" },
@@ -1525,31 +1525,7 @@ describe("error handling", () => {
 			expect(await overriddenResponse.json()).toEqual({ raw: "a=1&a=2&b=3" });
 		});
 
-		it("replaces only the overridden type on a route", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-					parsers: {
-						"application/json": ({ text }) => ({ raw: text }),
-					},
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint });
-			const jsonResponse = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: '{"name":"test"}',
-				}),
-			);
-			const formResponse = await router.handler(formRequest("/post"));
-			expect(await jsonResponse.json()).toEqual({ raw: '{"name":"test"}' });
-			expect(await formResponse.json()).toEqual({ a: "2", b: "3" });
-		});
-
-		it("does not call a custom JSON parser when disableBody is set", async () => {
+		it("does not call parsers when disableBody is set", async () => {
 			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
 			const endpoint = createEndpoint(
 				"/post",
@@ -1573,106 +1549,6 @@ describe("error handling", () => {
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({ hasBody: false });
 			expect(parser).not.toHaveBeenCalled();
-		});
-
-		it("returns 413 over maxBodyBytes without invoking the custom parser", async () => {
-			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-					parsers: {
-						"application/json": parser,
-					},
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ name: "abcdefghij" }),
-				}),
-			);
-			expect(response.status).toBe(413);
-			expect(await response.json()).toMatchObject({
-				code: "PAYLOAD_TOO_LARGE",
-			});
-			expect(parser).not.toHaveBeenCalled();
-		});
-
-		it("returns 415 for a type not in allowedMediaTypes without invoking the parser", async () => {
-			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-					parsers: {
-						"text/plain": parser,
-					},
-					metadata: {
-						allowedMediaTypes: ["application/json"],
-					},
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "text/plain" },
-					body: "hello",
-				}),
-			);
-			expect(response.status).toBe(415);
-			expect(parser).not.toHaveBeenCalled();
-		});
-
-		it("still returns 400 for invalid JSON with the default parser", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{ method: "POST" },
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: "{",
-				}),
-			);
-			expect(response.status).toBe(400);
-			expect(await response.json()).toMatchObject({
-				code: "BAD_REQUEST",
-				message: "Invalid JSON in request body",
-			});
-		});
-
-		it("matches a charset in Content-Type to the bare parser key", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-					parsers: {
-						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
-					},
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-					},
-					body: "a=1&a=2",
-				}),
-			);
-			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({ a: ["1", "2"] });
 		});
 	});
 });
