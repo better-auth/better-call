@@ -203,7 +203,7 @@ By default, all media types are accepted, but only a handful of them have a buil
 - `application/octet-stream` is parsed as an [`ArrayBuffer`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer)
 - `application/pdf`, `image/*` and `video/*` are parsed as [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob)
 - `application/stream` is parsed as [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
-- Any other media type that is not recognized, will be parsed as a plain string.
+- Any other media type that is not recognized is returned as a [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 
 Similarly, returning a supported type from a handler will properly serialize it with the correct `Content-Type` as specified above.
 
