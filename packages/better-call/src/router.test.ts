@@ -1425,6 +1425,40 @@ describe("error handling", () => {
 			});
 		});
 
+		it("returns 413 when cloneRequest reads ctx.request on a chunked unparsed body over the cap", async () => {
+			const encoder = new TextEncoder();
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					if (!c.request) {
+						throw new Error("expected request");
+					}
+					return { original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: new ReadableStream({
+						start(controller) {
+							controller.enqueue(encoder.encode("small"));
+							controller.enqueue(encoder.encode("x".repeat(100)));
+							controller.close();
+						},
+					}),
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
 		it("returns 413 when an unparsed stream is read past the cap", async () => {
 			const endpoint = createEndpoint(
 				"/post",

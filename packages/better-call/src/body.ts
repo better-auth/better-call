@@ -9,6 +9,37 @@ export type BodyOptions = {
 };
 
 /**
+ * Apply `maxBodyBytes` to a request body. No-op when the cap is unset.
+ */
+export function limitRequestBody(
+	request: Request,
+	maxBodyBytes?: number,
+	onLimit?: () => void,
+) {
+	if (maxBodyBytes === undefined) {
+		return request;
+	}
+	if (contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)) {
+		cancelBody(request.body);
+		onLimit?.();
+		throw payloadTooLarge(maxBodyBytes);
+	}
+	if (!request.body) {
+		return request;
+	}
+	if (request.bodyUsed) {
+		throw new TypeError(
+			"Failed to read request body: body stream already read",
+		);
+	}
+	return new Request(request, {
+		body: constrainCountedStream(request.body, maxBodyBytes, onLimit),
+		// @ts-expect-error duplex is required for stream bodies in Node
+		duplex: "half",
+	});
+}
+
+/**
  * Interpret a request body by Content-Type.
  * JSON, form, text, and similar types are parsed; anything else stays a stream.
  */
@@ -16,17 +47,9 @@ export async function parseBody(
 	request: Request,
 	{ allowedMediaTypes, maxBodyBytes, onLimit }: BodyOptions = {},
 ) {
+	request = limitRequestBody(request, maxBodyBytes, onLimit);
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
-
-	if (
-		maxBodyBytes !== undefined &&
-		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
-	) {
-		cancelBody(request.body);
-		onLimit?.();
-		throw payloadTooLarge(maxBodyBytes);
-	}
 
 	if (!request.body) {
 		return undefined;
@@ -94,21 +117,10 @@ export async function parseBody(
 		(normalizedContentType.includes("application/stream") ||
 			request.body instanceof ReadableStream)
 	) {
-		if (maxBodyBytes === undefined) {
-			return request.body;
-		}
-		if (request.bodyUsed) {
-			throw new TypeError(
-				"Failed to read request body: body stream already read",
-			);
-		}
-		return constrainCountedStream(request.body, maxBodyBytes, onLimit);
+		return request.body;
 	}
 
-	const source: Request | Response =
-		maxBodyBytes === undefined
-			? request
-			: limitedBody(request, maxBodyBytes, onLimit);
+	const source = request;
 
 	if (isJson) {
 		try {
@@ -183,24 +195,6 @@ function cancelBody(body: ReadableStream | null) {
 		return;
 	}
 	void body.cancel().catch(() => {});
-}
-
-function limitedBody(
-	request: Request,
-	maxBodyBytes: number,
-	onLimit?: () => void,
-) {
-	if (request.bodyUsed) {
-		throw new TypeError(
-			"Failed to read request body: body stream already read",
-		);
-	}
-	return new Response(
-		constrainCountedStream(request.body!, maxBodyBytes, onLimit),
-		{
-			headers: request.headers,
-		},
-	);
 }
 
 function ignoreIfStreamClosed(fn: () => void) {

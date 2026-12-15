@@ -4,7 +4,7 @@ import {
 	findAllRoutes,
 	findRoute,
 } from "rou3";
-import { parseBody } from "./body";
+import { limitRequestBody, parseBody } from "./body";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
@@ -248,7 +248,8 @@ export const createRouter = <
 		});
 	};
 
-	const processRequest = async (request: Request) => {
+	const processRequest = async (active: { request: Request }) => {
+		let request = active.request;
 		const url = new URL(request.url);
 		const pathname = url.pathname;
 		// Strip `basePath` only when it is a leading, "/"-boundary prefix of the
@@ -310,15 +311,14 @@ export const createRouter = <
 		if (handler.options.disableBody) {
 			body = undefined;
 		} else if (handler.options.cloneRequest) {
-			body = await parseBody(request.clone(), {
-				allowedMediaTypes,
-				maxBodyBytes,
-				onLimit: () => {
-					void request.body?.cancel().catch(() => {});
-				},
-			});
+			const clone = request.clone();
+			request = limitRequestBody(request, maxBodyBytes);
+			active.request = request;
+			body = await parseBody(clone, { allowedMediaTypes, maxBodyBytes });
 		} else {
-			body = await parseBody(request, { allowedMediaTypes, maxBodyBytes });
+			request = limitRequestBody(request, maxBodyBytes);
+			active.request = request;
+			body = await parseBody(request, { allowedMediaTypes });
 		}
 		const context = {
 			path,
@@ -352,7 +352,7 @@ export const createRouter = <
 
 	return {
 		handler: async (request: Request) => {
-			let activeRequest = request;
+			const active = { request };
 			let response: Response;
 			try {
 				const onReq = await config?.onRequest?.(request);
@@ -360,20 +360,20 @@ export const createRouter = <
 					return onReq;
 				}
 				if (isRequest(onReq)) {
-					activeRequest = onReq;
+					active.request = onReq;
 				}
-				response = await processRequest(activeRequest);
+				response = await processRequest(active);
 			} catch (error) {
-				response = await handleError(error, activeRequest);
+				response = await handleError(error, active.request);
 			}
 			try {
-				const onRes = await config?.onResponse?.(response, activeRequest);
+				const onRes = await config?.onResponse?.(response, active.request);
 				if (onRes instanceof Response) {
 					return onRes;
 				}
 				return response;
 			} catch (error) {
-				return await handleError(error, activeRequest);
+				return await handleError(error, active.request);
 			}
 		},
 		endpoints,
