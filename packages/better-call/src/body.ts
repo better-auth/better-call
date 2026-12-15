@@ -212,6 +212,12 @@ function closeByteStream(controller: ReadableByteStreamController) {
 	ignoreIfStreamClosed(() => controller.byobRequest?.respond(0));
 }
 
+function copyOwnedBytes(chunk: Uint8Array): Uint8Array {
+	const copy = new Uint8Array(chunk.byteLength);
+	copy.set(chunk);
+	return copy;
+}
+
 function writeCountedChunk(
 	controller: ReadableByteStreamController,
 	chunk: Uint8Array,
@@ -224,11 +230,11 @@ function writeCountedChunk(
 		bytes.set(chunk.subarray(0, n));
 		byob.respond(n);
 		if (n < chunk.byteLength) {
-			return chunk.slice(n);
+			return copyOwnedBytes(chunk.subarray(n));
 		}
 		return undefined;
 	}
-	controller.enqueue(chunk as Uint8Array<ArrayBuffer>);
+	controller.enqueue(copyOwnedBytes(chunk) as Uint8Array<ArrayBuffer>);
 	return undefined;
 }
 
@@ -251,31 +257,47 @@ function constrainCountedStream(
 		fail(payloadTooLarge(maxBodyBytes));
 		return true;
 	};
+	const readNextChunk = async (fail: (error: unknown) => void) => {
+		if (!reader) {
+			sourceDone = true;
+			return true;
+		}
+		while (!sourceDone) {
+			let result: ReadableStreamReadResult<Uint8Array>;
+			try {
+				result = await reader.read();
+			} catch (error) {
+				fail(error);
+				return true;
+			}
+			if (result.done) {
+				sourceDone = true;
+				return false;
+			}
+			if (!result.value || result.value.byteLength === 0) {
+				continue;
+			}
+			if (rejectIfOver(result.value, fail)) {
+				return true;
+			}
+			pending = result.value;
+			return false;
+		}
+		return false;
+	};
 	return new ReadableStream({
 		type: "bytes",
 		async start(controller) {
 			const fail = (error: unknown) =>
 				ignoreIfStreamClosed(() => controller.error(error));
 			reader = body.getReader();
-			let result: ReadableStreamReadResult<Uint8Array>;
-			try {
-				result = await reader.read();
-			} catch (error) {
-				fail(error);
+			const errored = await readNextChunk(fail);
+			if (errored) {
 				return;
 			}
-			if (result.done) {
-				sourceDone = true;
+			if (sourceDone) {
 				closeByteStream(controller);
-				return;
 			}
-			if (!result.value) {
-				return;
-			}
-			if (rejectIfOver(result.value, fail)) {
-				return;
-			}
-			pending = result.value;
 		},
 		async pull(controller) {
 			const fail = (error: unknown) =>
@@ -290,8 +312,16 @@ function constrainCountedStream(
 				}
 			};
 
-			if (!pending || pending.byteLength === 0) {
-				sourceDone = true;
+			if (pending && pending.byteLength === 0) {
+				pending = undefined;
+			}
+			if (!pending) {
+				const errored = await readNextChunk(fail);
+				if (errored) {
+					return;
+				}
+			}
+			if (!pending) {
 				closeByteStream(controller);
 				return;
 			}
@@ -303,27 +333,10 @@ function constrainCountedStream(
 			if (pending) {
 				return;
 			}
-			if (sourceDone || !reader) {
+			if (sourceDone) {
 				return;
 			}
-			let result: ReadableStreamReadResult<Uint8Array>;
-			try {
-				result = await reader.read();
-			} catch (error) {
-				fail(error);
-				return;
-			}
-			if (result.done) {
-				sourceDone = true;
-				return;
-			}
-			if (!result.value) {
-				return;
-			}
-			if (rejectIfOver(result.value, fail)) {
-				return;
-			}
-			pending = result.value;
+			await readNextChunk(fail);
 		},
 		cancel() {
 			pending = undefined;

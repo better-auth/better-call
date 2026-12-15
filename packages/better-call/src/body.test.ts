@@ -383,6 +383,39 @@ describe("maxBodyBytes", () => {
 		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
 	});
 
+	it("skips empty chunks under the cap for unparsed types", async () => {
+		const bytes = encoder.encode("<xml/>");
+		const body = await parseBody(
+			requestOf(streamOf(new Uint8Array(0), bytes, new Uint8Array(0)), {
+				"Content-Type": "application/xml",
+			}),
+			{ maxBodyBytes: bytes.byteLength },
+		);
+		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
+	});
+
+	it("parses JSON under the cap when the stream emits empty chunks", async () => {
+		const bytes = encoder.encode('{"ok":true}');
+		await expect(
+			parseBody(
+				requestOf(streamOf(new Uint8Array(0), bytes, new Uint8Array(0)), {
+					"Content-Type": "application/json",
+				}),
+				{ maxBodyBytes: bytes.byteLength },
+			),
+		).resolves.toEqual({ ok: true });
+	});
+
+	it("does not detach source chunk buffers when enqueueing a counted stream", async () => {
+		const shared = encoder.encode("<xml/>");
+		const body = await parseBody(
+			requestOf(streamOf(shared), { "Content-Type": "application/xml" }),
+			{ maxBodyBytes: shared.byteLength },
+		);
+		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
+		expect(new TextDecoder().decode(shared)).toBe("<xml/>");
+	});
+
 	it("errors a counted stream with 413 when an unparsed body exceeds the cap", async () => {
 		const body = await parseBody(
 			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {

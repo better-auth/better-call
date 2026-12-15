@@ -1356,6 +1356,34 @@ describe("error handling", () => {
 			});
 		});
 
+		it("keeps the original body after reading a capped clone", async () => {
+			const payload = "<xml/>";
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					const cloned = await new Response(c.body as ReadableStream).text();
+					if (!c.request) {
+						throw new Error("expected request");
+					}
+					return { cloned, original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({
+				cloned: payload,
+				original: payload,
+			});
+		});
+
 		it("keeps the original body when a cloned stream under the cap is cancelled", async () => {
 			const payload = "<xml/>";
 			const endpoint = createEndpoint(
