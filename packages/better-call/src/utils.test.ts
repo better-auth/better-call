@@ -101,23 +101,25 @@ describe("getBody", () => {
 	describe("allowedMediaTypes", () => {
 		it("returns undefined for empty stream with no Content-Type (peek; no 415)", async () => {
 			await expect(
-				getBody(requestOf(streamOf()), ["application/json"]),
+				getBody(requestOf(streamOf()), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).resolves.toBeUndefined();
 		});
 
 		it("returns undefined for empty stream with no Content-Type and Content-Length: 0 (peek; no 415)", async () => {
 			await expect(
-				getBody(requestOf(streamOf(), { "Content-Length": "0" }), [
-					"application/json",
-				]),
+				getBody(requestOf(streamOf(), { "Content-Length": "0" }), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).resolves.toBeUndefined();
 		});
 
 		it("throws 415 when bytes have no Content-Type and allowlist is set", async () => {
 			await expect(
-				getBody(requestOf(streamOf(encoder.encode("{}"))), [
-					"application/json",
-				]),
+				getBody(requestOf(streamOf(encoder.encode("{}"))), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).rejects.toMatchObject({
 				statusCode: 415,
 				body: { code: "UNSUPPORTED_MEDIA_TYPE" },
@@ -126,9 +128,9 @@ describe("getBody", () => {
 
 		it("throws 415 when Content-Type is not in allowlist", async () => {
 			await expect(
-				getBody(requestOf("plain", { "Content-Type": "text/plain" }), [
-					"application/json",
-				]),
+				getBody(requestOf("plain", { "Content-Type": "text/plain" }), {
+					allowedMediaTypes: ["application/json"],
+				}),
 			).rejects.toMatchObject({
 				statusCode: 415,
 				body: { code: "UNSUPPORTED_MEDIA_TYPE" },

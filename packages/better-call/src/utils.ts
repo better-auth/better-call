@@ -2,7 +2,10 @@ import { APIError } from "./error";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
-export async function getBody(request: Request, allowedMediaTypes?: string[]) {
+export async function getBody(
+	request: Request,
+	{ allowedMediaTypes }: { allowedMediaTypes?: string[] } = {},
+) {
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
 

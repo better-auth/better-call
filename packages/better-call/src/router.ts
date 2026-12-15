@@ -291,7 +291,7 @@ export const createRouter = <
 				? undefined
 				: await getBody(
 						handler.options.cloneRequest ? request.clone() : request,
-						allowedMediaTypes,
+						{ allowedMediaTypes },
 					),
 			query,
 			_flag: "router" as const,
