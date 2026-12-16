@@ -507,7 +507,7 @@ const createItem = createEndpoint("/item", {
 
 Endpoints can use middleware by passing the `use` option to the endpoint. To create a middleware, you can call `createMiddleware` and pass it a function or an options object and a handler function.
 
-If you return an object, it is merged into `ctx.context` and available in the endpoint handler. Throw `APIError` to stop the request.
+If you return an object, it is merged into `ctx.context` and available in the endpoint handler.
 
 ```ts
 import { createMiddleware, createEndpoint } from "better-call";
@@ -527,41 +527,37 @@ const endpoint = createEndpoint("/", {
 })
 ```
 
-By default, middleware runs **after** the endpoint's body and query schemas. `ctx.body` is the validated value, which is what you want for things like a session or a database handle.
+By default, middleware runs **after** the endpoint's body and query schemas. `ctx.body` is the validated value, which is what you want when the middleware needs that data or is only attaching extra context for the handler.
 
-Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example copying `displayUsername` onto `username`. Assign fields on `ctx.body` (or `ctx.query`) directly. Returning `{ body: ... }` does not replace the request body; like any other returned object, it only shows up on `ctx.context`.
+Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example filling a missing field from another. Assign fields on `ctx.body` (or `ctx.query`) directly. Returning `{ body: ... }` does not replace the request body; like any other returned object, it only shows up on `ctx.context`.
 
 `beforeValidate` runs for HTTP requests and for direct calls like `endpoint({ body })`. If nothing was sent, `ctx.body` may be `undefined` — don't assume it's an object. The handler still sees the validated body after the schema.
 
-If before-validate middleware throws, later middleware and the handler do not run.
-
-You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withSession, fillUsername]` still fills the username first, then validates, then loads the session. If every middleware uses the default, `use` is simply top to bottom.
+You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withDb, defaultSlug]` still sets the slug first, then validates, then attaches the database. If every middleware uses the default, `use` is simply top to bottom.
 
 ```ts
-const fillUsername = createMiddleware(
+const defaultSlug = createMiddleware(
     { phase: "beforeValidate" },
     async (ctx) => {
-        if (ctx.body && ctx.body.username == null) {
-            ctx.body.username = ctx.body.displayUsername
+        if (ctx.body && ctx.body.slug == null) {
+            ctx.body.slug = ctx.body.title
         }
     },
 )
 
-const withSession = createMiddleware(async () => {
+const withDb = createMiddleware(async () => {
     return {
-        session: { id: "1" }
+        db: new Database()
     }
 })
 
-const signUp = createEndpoint("/sign-up", {
+const createPost = createEndpoint("/post", {
     method: "POST",
-    body: z.object({ email: z.email(), username: z.string().min(1) }),
-    use: [fillUsername, withSession],
+    body: z.object({ title: z.string(), slug: z.string().min(1) }),
+    use: [defaultSlug, withDb],
 }, async (ctx) => {
-    return {
-        username: ctx.body.username,
-        session: ctx.context.session
-    }
+    await ctx.context.db.save(ctx.body)
+    return ctx.body
 })
 ```
 
