@@ -5,7 +5,7 @@ import {
 	findRoute,
 } from "rou3";
 import { parseBody } from "./body";
-import type { Endpoint } from "./endpoint";
+import type { Endpoint, EndpointOptions } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
 import { generator, getHTML } from "./openapi";
@@ -14,8 +14,9 @@ import { isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
 	/**
-	 * When true, rethrows unhandled errors from `onRequest`, middleware,
-	 * endpoints, and `onResponse` instead of converting them into a `Response`.
+	 * When true, rethrows unhandled errors from `onRequest`, `onRoute`,
+	 * middleware, endpoints, and `onResponse` instead of converting them
+	 * into a `Response`.
 	 *
 	 * @default false
 	 */
@@ -34,10 +35,11 @@ export interface RouterConfig {
 	/**
 	 * A callback to run before returning a response.
 	 *
-	 * Runs for endpoint responses and for error responses produced from
-	 * `onRequest`, middleware, or endpoints. Skipped when `onRequest` returns
-	 * a `Response` directly. If `onResponse` throws, the error goes through
-	 * `onError` and default error handling without invoking `onResponse` again.
+	 * Runs for endpoint responses, responses returned from `onRoute`, and
+	 * for error responses produced from `onRequest`, `onRoute`, middleware,
+	 * or endpoints. Skipped when `onRequest` returns a `Response` directly.
+	 * If `onResponse` throws, the error goes through `onError` and default
+	 * error handling without invoking `onResponse` again.
 	 */
 	onResponse?: (response: Response, request: Request) => any | Promise<any>;
 	/**
@@ -50,8 +52,30 @@ export interface RouterConfig {
 	 */
 	onRequest?: (request: Request) => any | Promise<any>;
 	/**
-	 * A callback to run when an error is thrown in `onRequest`, middleware,
-	 * an endpoint, or `onResponse`.
+	 * A callback to run after a route matches.
+	 *
+	 * Does not run on 404s or when an endpoint is invoked as a function.
+	 * Returning a `Response` skips middleware and the handler without
+	 * reading the request body; the response then passes through
+	 * `onResponse`. Throwing sends the error through `onError` and
+	 * default error handling, and the resulting error response passes
+	 * through `onResponse`.
+	 *
+	 * Do not read `request.body`; that consumes the body the handler
+	 * would use.
+	 */
+	onRoute?: (
+		request: Request,
+		route: {
+			path: string;
+			method: string;
+			params: Record<string, string | undefined>;
+			options: EndpointOptions;
+		},
+	) => Response | void | Promise<Response | void>;
+	/**
+	 * A callback to run when an error is thrown in `onRequest`, `onRoute`,
+	 * middleware, an endpoint, or `onResponse`.
 	 *
 	 * Returning a `Response` uses it as the HTTP response. Throwing an
 	 * `APIError` converts it to a `Response`; throwing any other error rejects
@@ -264,6 +288,17 @@ export const createRouter = <
 		if (!route?.data)
 			return new Response(null, { status: 404, statusText: "Not Found" });
 
+		const handler = route.data;
+
+		const onRouteRes = await config?.onRoute?.(request, {
+			path: handler.path,
+			method: request.method,
+			params: route.params ? { ...route.params } : {},
+			options: handler.options,
+		});
+		if (onRouteRes instanceof Response) {
+			return onRouteRes;
+		}
 		const query: Record<string, string | string[]> = {};
 		url.searchParams.forEach((value, key) => {
 			if (key in query) {
@@ -276,8 +311,6 @@ export const createRouter = <
 				query[key] = value;
 			}
 		});
-
-		const handler = route.data;
 
 		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
 		const allowedMediaTypes =

@@ -1733,3 +1733,230 @@ describe("routerContext", () => {
 		expect(routerContext).toEqual({ db: "db" });
 	});
 });
+
+describe("onRoute callback", () => {
+	it("is called with path, method, params, and options after a successful match", async () => {
+		const endpoint = createEndpoint(
+			"/items/:id",
+			{
+				method: "POST",
+				disableBody: true,
+			},
+			async () => "ok",
+		);
+		const onRoute = vi.fn();
+		const router = createRouter({ endpoint }, { onRoute });
+		const request = new Request("http://localhost/items/42", {
+			method: "POST",
+		});
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(200);
+		expect(onRoute).toHaveBeenCalledExactlyOnceWith(request, {
+			path: "/items/:id",
+			method: "POST",
+			params: { id: "42" },
+			options: endpoint.options,
+		});
+	});
+
+	it("is not called on 404", async () => {
+		const onRoute = vi.fn();
+		const router = createRouter(
+			{
+				endpoint: createEndpoint("/", { method: "GET" }, async () => "ok"),
+			},
+			{ onRoute },
+		);
+
+		const response = await router.handler(
+			new Request("http://localhost/missing"),
+		);
+		expect(response.status).toBe(404);
+		expect(onRoute).not.toHaveBeenCalled();
+	});
+
+	it("is not called for a direct endpoint({ body }) invocation", async () => {
+		const onRoute = vi.fn();
+		const endpoint = createEndpoint(
+			"/post",
+			{
+				method: "POST",
+				body: z.object({ name: z.string() }),
+			},
+			async (c) => c.body,
+		);
+		createRouter({ endpoint }, { onRoute });
+
+		const result = await endpoint({ body: { name: "direct" } });
+		expect(result).toEqual({ name: "direct" });
+		expect(onRoute).not.toHaveBeenCalled();
+	});
+
+	it("returns a Response without running the handler, middleware, or reading the body", async () => {
+		const early = new Response("blocked", { status: 401 });
+		const endpointSpy = vi.fn(async () => "ok");
+		const useSpy = vi.fn(async () => undefined);
+		const routerSpy = vi.fn(async () => undefined);
+		const useMiddleware = createMiddleware(async () => {
+			useSpy();
+		});
+		const routerMiddleware = createMiddleware(async () => {
+			routerSpy();
+		});
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST", use: [useMiddleware] },
+			endpointSpy,
+		);
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRoute: async () => early,
+				onResponse,
+				routerMiddleware: [{ path: "/post", middleware: routerMiddleware }],
+			},
+		);
+		const request = new Request("http://localhost/post", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ name: "secret" }),
+		});
+
+		const response = await router.handler(request);
+		expect(response).toBe(early);
+		expect(request.bodyUsed).toBe(false);
+		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(useSpy).not.toHaveBeenCalled();
+		expect(routerSpy).not.toHaveBeenCalled();
+		expect(onResponse).toHaveBeenCalledExactlyOnceWith(early, request);
+	});
+
+	it("is not called when onRequest returns a Response", async () => {
+		const onRoute = vi.fn();
+		const endpointSpy = vi.fn(async () => "ok");
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRequest: () => new Response("early", { status: 429 }),
+				onRoute,
+			},
+		);
+
+		const response = await router.handler(new Request("http://localhost"));
+		expect(response.status).toBe(429);
+		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(onRoute).not.toHaveBeenCalled();
+	});
+
+	it("passes undefined trailing wildcard params to onRoute", async () => {
+		const onRoute = vi.fn();
+		const endpoint = createEndpoint(
+			"/files/*",
+			{ method: "GET" },
+			async () => "ok",
+		);
+		const router = createRouter({ endpoint }, { onRoute });
+
+		const response = await router.handler(
+			new Request("http://localhost/files"),
+		);
+		expect(response.status).toBe(200);
+		expect(onRoute).toHaveBeenCalledExactlyOnceWith(expect.any(Request), {
+			path: "/files/*",
+			method: "GET",
+			params: { "0": undefined },
+			options: endpoint.options,
+		});
+	});
+
+	it("receives the Request returned from onRequest", async () => {
+		const rewritten = new Request("http://localhost/post", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ from: "onRequest" }),
+		});
+		const onRoute = vi.fn();
+		const endpoint = createEndpoint(
+			"/post",
+			{ method: "POST" },
+			async (c) => c.body,
+		);
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRequest: () => rewritten,
+				onRoute,
+			},
+		);
+
+		const response = await router.handler(
+			new Request("http://localhost/post", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ from: "original" }),
+			}),
+		);
+		expect(onRoute).toHaveBeenCalledExactlyOnceWith(
+			rewritten,
+			expect.objectContaining({
+				path: "/post",
+				method: "POST",
+			}),
+		);
+		expect(await response.json()).toEqual({ from: "onRequest" });
+	});
+
+	it("converts an APIError thrown from onRoute to its response", async () => {
+		const endpointSpy = vi.fn(async () => "ok");
+		const endpoint = createEndpoint("/", { method: "GET" }, endpointSpy);
+		const onError = vi.fn();
+		const onResponse = vi.fn();
+		const error = new APIError("UNAUTHORIZED", { message: "blocked" });
+		const request = new Request("http://localhost");
+		const router = createRouter(
+			{ endpoint },
+			{
+				onRoute() {
+					throw error;
+				},
+				onError,
+				onResponse,
+			},
+		);
+
+		const response = await router.handler(request);
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({ message: "blocked" });
+		expect(endpointSpy).not.toHaveBeenCalled();
+		expect(onError).toHaveBeenCalledExactlyOnceWith(error, request);
+		expect(onResponse).toHaveBeenCalledExactlyOnceWith(response, request);
+	});
+
+	it("rejects with an onRoute error when throwError is true", async () => {
+		const error = new Error("onRoute failed");
+		const onError = vi.fn();
+		const onResponse = vi.fn();
+		const router = createRouter(
+			{
+				endpoint: createEndpoint("/", { method: "GET" }, async () => "ok"),
+			},
+			{
+				throwError: true,
+				onRoute() {
+					throw error;
+				},
+				onError,
+				onResponse,
+			},
+		);
+
+		await expect(router.handler(new Request("http://localhost"))).rejects.toBe(
+			error,
+		);
+		expect(onError).toHaveBeenCalledOnce();
+		expect(onResponse).not.toHaveBeenCalled();
+	});
+});
