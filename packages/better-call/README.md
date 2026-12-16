@@ -531,8 +531,6 @@ By default, middleware runs **after** the endpoint's body and query schemas. `ct
 
 Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example filling a missing field from another. Assign fields on `ctx.body` (or `ctx.query`) directly.
 
-`beforeValidate` runs for HTTP requests and for direct calls like `endpoint({ body })`.
-
 You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withDb, defaultSlug]` still sets the slug first, then validates, then attaches the database. If every middleware uses the default, `use` is simply top to bottom.
 
 ```ts
