@@ -527,6 +527,44 @@ const endpoint = createEndpoint("/", {
 })
 ```
 
+By default, `use` middleware runs **after** body and query schemas are validated (`afterValidate`). Set `phase: "beforeValidate"` on `createMiddleware` options to run after the body is parsed (or provided) and **before** validation. Mutate `ctx.body` in place to fill or canonicalize fields the schema would otherwise reject. Throw `APIError` to stop.
+
+`createMiddleware` without `phase`, and plain `(ctx) => …` functions in `use`, keep today's timing. Returning a context object still merges into `ctx.context` for `afterValidate` only — `return { body }` is not a body rewrite.
+
+When the `use` list mixes phases, it is not a single timeline: all `beforeValidate` items run first (in `use` array order), then validation, then `afterValidate` items (in `use` array order). Arrays that only use the default phase stay a single timeline.
+
+```ts
+const fillUsername = createMiddleware(
+    { phase: "beforeValidate" },
+    async (ctx) => {
+        const body = ctx.body
+        if (body && typeof body === "object" && !Array.isArray(body)) {
+            const rec = body as Record<string, unknown>
+            if (typeof rec.username !== "string" && typeof rec.displayUsername === "string") {
+                rec.username = rec.displayUsername
+            }
+        }
+    },
+)
+
+const withSession = createMiddleware(async () => {
+    return {
+        session: { id: "1" }
+    }
+})
+
+const signUp = createEndpoint("/sign-up", {
+    method: "POST",
+    body: z.object({ email: z.email(), username: z.string().min(1) }),
+    use: [fillUsername /* before Zod */, withSession /* after Zod */],
+}, async (ctx) => {
+    return {
+        username: ctx.body.username,
+        session: ctx.context.session
+    }
+})
+```
+
 ### Router
 
 You can create a router by calling `createRouter` and passing it an array of endpoints. It returns a router object that has a `handler` method that can be used to serve the endpoints.

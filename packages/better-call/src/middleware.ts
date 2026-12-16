@@ -16,7 +16,26 @@ import { kAPIErrorHeaderSymbol } from "./error";
 import type { Prettify } from "./helper";
 import { isAPIError } from "./utils";
 
-export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {}
+export type MiddlewarePhase = "beforeValidate" | "afterValidate";
+
+export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {
+	/**
+	 * When this middleware runs relative to request validation.
+	 *
+	 * - `"beforeValidate"` — after the body is parsed (or provided), before
+	 *   schema validation. Mutate `ctx.body` in place if you need to fill or
+	 *   canonicalize fields the schema would otherwise reject.
+	 * - `"afterValidate"` — after schema validation (default). Same timing as
+	 *   today's `use` list.
+	 *
+	 * Default: `"afterValidate"`.
+	 *
+	 * The `use` array is not a global timeline when phases mix. Items in each
+	 * phase run in `use` array order. Arrays that only use the default phase
+	 * stay a single timeline.
+	 */
+	phase?: MiddlewarePhase;
+}
 
 export type MiddlewareResponse = null | void | undefined | Record<string, any>;
 
@@ -44,8 +63,10 @@ export type MiddlewareContext<
 	/**
 	 * Body
 	 *
-	 * The body object will be the parsed JSON from the request and validated
-	 * against the body schema if it exists
+	 * The body object will be the parsed JSON from the request. Default
+	 * (`afterValidate`) middleware sees it after the body schema is applied
+	 * when the endpoint defines one. `beforeValidate` middleware sees the
+	 * parsed or provided body before that schema runs.
 	 */
 	body: InferMiddlewareBody<Options>;
 	/**

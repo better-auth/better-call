@@ -214,10 +214,16 @@ export const createInternalContext = async (
 	const headers = new Headers();
 	let responseStatus: Status | undefined = undefined;
 
-	const { data, error } = await runValidation(options, context);
-	if (error) {
-		throw new ValidationError(error.message, error.issues);
+	const beforeValidate: MiddlewareHandler[] = [];
+	const afterValidate: MiddlewareHandler[] = [];
+	for (const middleware of options.use || []) {
+		if (getMiddlewarePhase(middleware) === "beforeValidate") {
+			beforeValidate.push(middleware);
+		} else {
+			afterValidate.push(middleware);
+		}
 	}
+
 	const requestHeaders: Headers | null =
 		context.headers !== undefined
 			? context.headers instanceof Headers
@@ -231,10 +237,10 @@ export const createInternalContext = async (
 		? parseCookies(requestCookies)
 		: undefined;
 
-	const internalContext = {
+	const createContext = (body: any, query: any) => ({
 		...context,
-		body: data.body,
-		query: data.query,
+		body,
+		query,
 		path: context.path || path || "virtual:",
 		context: "context" in context && context.context ? context.context : {},
 		returned: undefined as any,
@@ -336,9 +342,52 @@ export const createInternalContext = async (
 		get responseStatus() {
 			return responseStatus;
 		},
-	};
+	});
+
+	if (beforeValidate.length) {
+		const internalContext = createContext(context.body, context.query);
+		await applyMiddleware(internalContext, beforeValidate, false);
+		const { data, error } = await runValidation(options, {
+			...context,
+			body: internalContext.body,
+			query: internalContext.query,
+		});
+		if (error) {
+			throw new ValidationError(error.message, error.issues);
+		}
+		internalContext.body = data.body;
+		internalContext.query = data.query;
+		await applyMiddleware(internalContext, afterValidate, true);
+		return internalContext;
+	}
+
+	const { data, error } = await runValidation(options, context);
+	if (error) {
+		throw new ValidationError(error.message, error.issues);
+	}
+	const internalContext = createContext(data.body, data.query);
 	//if context was shimmed through the input we want to apply it
-	for (const middleware of options.use || []) {
+	await applyMiddleware(internalContext, options.use || [], true);
+	return internalContext;
+};
+
+function getMiddlewarePhase(middleware: MiddlewareHandler) {
+	return "options" in middleware &&
+		(middleware as { options?: { phase?: string } }).options?.phase ===
+			"beforeValidate"
+		? "beforeValidate"
+		: "afterValidate";
+}
+
+async function applyMiddleware(
+	internalContext: {
+		context: Record<string, any>;
+		responseHeaders: Headers;
+	},
+	hooks: MiddlewareHandler[],
+	mergeContext: boolean,
+) {
+	for (const middleware of hooks) {
 		const response = (await middleware({
 			...internalContext,
 			returnHeaders: true,
@@ -347,13 +396,12 @@ export const createInternalContext = async (
 			response?: any;
 			headers?: Headers;
 		};
-		if (response.response) {
+		if (mergeContext && response?.response) {
 			Object.assign(internalContext.context, response.response);
 		}
 		/**
 		 * Apply headers from the middleware to the endpoint headers
 		 */
-		copyHeaders(internalContext.responseHeaders, response.headers);
+		copyHeaders(internalContext.responseHeaders, response?.headers);
 	}
-	return internalContext;
-};
+}
