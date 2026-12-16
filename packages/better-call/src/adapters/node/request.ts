@@ -9,6 +9,34 @@ type NodeRequestWithBody = IncomingMessage & {
 	body?: unknown;
 };
 
+const kNodeBodyCancelled = Symbol.for("better-call:node-body-cancelled");
+
+export const closeUnreadNodeRequest = (
+	req: IncomingMessage,
+	res: ServerResponse,
+) => {
+	if (req.destroyed) {
+		return;
+	}
+	if (!(kNodeBodyCancelled in req) && req.complete !== false) {
+		return;
+	}
+	if (!res.headersSent) {
+		res.setHeader("Connection", "close");
+	}
+	const destroy = () => {
+		if (!req.destroyed) {
+			req.destroy();
+		}
+	};
+	if (res.writableFinished) {
+		destroy();
+	} else {
+		res.once("finish", destroy);
+		res.once("close", destroy);
+	}
+};
+
 const getFirstHeaderValue = (
 	header: IncomingHttpHeaders[string],
 ): string | undefined => {
@@ -175,9 +203,13 @@ function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 			req.resume();
 		},
 
-		cancel(reason) {
+		cancel() {
 			cancelled = true;
-			req.destroy(reason);
+			req.pause();
+			Object.defineProperty(req, kNodeBodyCancelled, {
+				value: true,
+				configurable: true,
+			});
 		},
 	});
 }
@@ -253,6 +285,10 @@ export function getRequest({
 }
 
 export async function setResponse(res: ServerResponse, response: Response) {
+	if (res.req) {
+		closeUnreadNodeRequest(res.req, res);
+	}
+
 	for (const [key, value] of response.headers as any) {
 		try {
 			res.setHeader(

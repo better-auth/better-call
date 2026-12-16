@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getRequest } from "./adapters/node/request";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
-import { APIError } from "./error";
+import { APIError, BetterCallError } from "./error";
 import { createMiddleware } from "./middleware";
 import { createRouter } from "./router";
 import { toResponse } from "./to-response";
@@ -1224,6 +1224,222 @@ describe("error handling", () => {
 
 			const response = await router.handler(request);
 			expect(response.status).toBe(200);
+		});
+	});
+
+	describe("maxBodyBytes", () => {
+		it("returns 413 when the body exceeds the cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "abcdefghij" }),
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("lets the endpoint cap override the router cap", async () => {
+			const payload = JSON.stringify({ name: "abcdefghij" });
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					maxBodyBytes: new TextEncoder().encode(payload).byteLength,
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ name: "abcdefghij" });
+		});
+
+		it("throws on an invalid router cap", () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async () => null,
+			);
+			expect(() =>
+				createRouter({ endpoint }, { maxBodyBytes: 0 }),
+			).toThrowError(BetterCallError);
+		});
+
+		it("keeps the original body for onError after a parse error", async () => {
+			const payload = "{";
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					cloneRequest: true,
+				},
+				async (c) => c.body,
+			);
+			const onError = vi.fn(async (_error: unknown, request: Request) => {
+				expect(await request.text()).toBe(payload);
+			});
+			const router = createRouter({ endpoint }, { onError });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(400);
+			expect(onError).toHaveBeenCalledOnce();
+		});
+
+		it("keeps the original body after reading a capped clone", async () => {
+			const payload = "<xml/>";
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					const cloned = await new Response(c.body as ReadableStream).text();
+					if (!c.request) {
+						throw new Error("expected request");
+					}
+					return { cloned, original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({
+				cloned: payload,
+				original: payload,
+			});
+		});
+
+		it("keeps the original body when a cloned stream is cancelled", async () => {
+			const payload = "<xml/>";
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					await (c.body as ReadableStream).cancel();
+					if (!c.request) {
+						throw new Error("expected request");
+					}
+					return { original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: payload,
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ original: payload });
+		});
+
+		it("returns 413 when the original request is read past the cap", async () => {
+			const encoder = new TextEncoder();
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST", cloneRequest: true },
+				async (c) => {
+					if (!c.request) {
+						throw new Error("expected request");
+					}
+					return { original: await c.request.text() };
+				},
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: new ReadableStream({
+						start(controller) {
+							controller.enqueue(encoder.encode("small"));
+							controller.enqueue(encoder.encode("x".repeat(100)));
+							controller.close();
+						},
+					}),
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("returns 413 when an unparsed stream is read past the cap", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{ method: "POST" },
+				async (c) => await new Response(c.body as ReadableStream).text(),
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/xml" },
+					body: "<xml>abcdefghij</xml>",
+					// @ts-expect-error
+					duplex: "half",
+				}),
+			);
+			expect(response.status).toBe(413);
+			expect(await response.json()).toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+		});
+
+		it("does not apply the cap when disableBody is set", async () => {
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					disableBody: true,
+					maxBodyBytes: 10,
+				},
+				async (c) => ({ hasBody: c.body !== undefined }),
+			);
+			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"Content-Length": "9999",
+					},
+					body: "x".repeat(100),
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ hasBody: false });
 		});
 	});
 });

@@ -289,6 +289,42 @@ const uploadFile = createEndpoint("/upload", {
 
 > **Note:** The validation is case-insensitive and handles charset parameters automatically (e.g., `application/json; charset=utf-8` will match `application/json`).
 
+#### Max Body Size
+
+You can limit how large a request body may be with `maxBodyBytes` on the router or an endpoint. Endpoint configuration takes precedence.
+
+If you omit it, bodies are not size-limited. When set, it must be a positive integer. Requests over the limit return `413 Payload Too Large`. The limit is not applied when `disableBody` is true.
+
+JSON, form, and other parsed types fail with 413 before the handler runs. Types that stay a `ReadableStream` are capped as they are read — if you return that stream as the response, the status is already committed and the client may see a 200 that later fails.
+
+**Router-level configuration:**
+
+```ts
+const router = createRouter({
+    createItem,
+}, {
+    maxBodyBytes: 1024 * 1024,
+})
+```
+
+**Endpoint-level configuration:**
+
+```ts
+const createItem = createEndpoint("/item", {
+    method: "POST",
+    maxBodyBytes: 64 * 1024,
+    body: z.object({
+        id: z.string(),
+    }),
+}, async (ctx) => {
+    return {
+        item: {
+            id: ctx.body.id
+        }
+    }
+})
+```
+
 #### Require Headers
 
 The `requireHeaders` option is used to require the request to have headers. If the request doesn't have headers, the endpoint will throw an error. This is only useful when you call the endpoint as a function.

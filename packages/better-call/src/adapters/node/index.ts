@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Router } from "../../router.js";
-import { getRequest, setResponse } from "./request";
+import { closeUnreadNodeRequest, getRequest, setResponse } from "./request";
 
 const getProtocol = (req: IncomingMessage): "http" | "https" => {
 	const raw = req.headers["x-forwarded-proto"];
@@ -33,6 +33,7 @@ export function toNodeHandler(handler: Router["handler"]) {
 			const response = await handler(request);
 			return await setResponse(res, response);
 		} catch (error) {
+			closeUnreadNodeRequest(req, res);
 			if (typeof next === "function") {
 				next(error);
 				return;

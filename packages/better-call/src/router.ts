@@ -4,13 +4,13 @@ import {
 	findAllRoutes,
 	findRoute,
 } from "rou3";
-import { parseBody } from "./body";
+import { limitRequestBody, parseBody } from "./body";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
 import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
-import { isAPIError, isRequest } from "./utils";
+import { assertMaxBodyBytes, isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
 	/**
@@ -80,6 +80,25 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
+	 * Limit how large a request body may be, in bytes.
+	 *
+	 * If omitted, bodies are not size-limited. Must be a positive integer
+	 * when set. An endpoint `maxBodyBytes` overrides this value.
+	 * Requests over the limit return 413. Has no effect when
+	 * `disableBody` is true.
+	 *
+	 * Stream bodies are capped as they are read. Returning the stream
+	 * as the HTTP response commits the status before the cap can run.
+	 *
+	 * @example
+	 * ```ts
+	 * const router = createRouter(endpoints, {
+	 * 		maxBodyBytes: 1024 * 1024,
+	 * 	})
+	 * ```
+	 */
+	maxBodyBytes?: number;
+	/**
 	 * Skip trailing slashes
 	 *
 	 * @default false
@@ -136,6 +155,7 @@ export const createRouter = <
 	endpoints: E,
 	config?: Config,
 ) => {
+	assertMaxBodyBytes(config?.maxBodyBytes);
 	if (!config?.openapi?.disabled) {
 		const openapi = {
 			path: "/api/reference",
@@ -225,7 +245,8 @@ export const createRouter = <
 		});
 	};
 
-	const processRequest = async (request: Request) => {
+	const processRequest = async (active: { request: Request }) => {
+		let request = active.request;
 		const url = new URL(request.url);
 		const pathname = url.pathname;
 		// Strip `basePath` only when it is a leading, "/"-boundary prefix of the
@@ -282,18 +303,27 @@ export const createRouter = <
 		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
 		const allowedMediaTypes =
 			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
+		const maxBodyBytes = handler.options.maxBodyBytes ?? config?.maxBodyBytes;
+		let body: unknown;
+		if (handler.options.disableBody) {
+			body = undefined;
+		} else if (handler.options.cloneRequest) {
+			const clone = request.clone();
+			request = limitRequestBody(request, maxBodyBytes);
+			active.request = request;
+			body = await parseBody(clone, { allowedMediaTypes, maxBodyBytes });
+		} else {
+			request = limitRequestBody(request, maxBodyBytes);
+			active.request = request;
+			body = await parseBody(request, { allowedMediaTypes });
+		}
 		const context = {
 			path,
 			method: request.method as "GET",
 			headers: request.headers,
 			params: route.params ? { ...route.params } : {},
 			request: request,
-			body: handler.options.disableBody
-				? undefined
-				: await parseBody(
-						handler.options.cloneRequest ? request.clone() : request,
-						{ allowedMediaTypes },
-					),
+			body,
 			query,
 			_flag: "router" as const,
 			asResponse: true,
@@ -319,7 +349,7 @@ export const createRouter = <
 
 	return {
 		handler: async (request: Request) => {
-			let activeRequest = request;
+			const active = { request };
 			let response: Response;
 			try {
 				const onReq = await config?.onRequest?.(request);
@@ -327,20 +357,20 @@ export const createRouter = <
 					return onReq;
 				}
 				if (isRequest(onReq)) {
-					activeRequest = onReq;
+					active.request = onReq;
 				}
-				response = await processRequest(activeRequest);
+				response = await processRequest(active);
 			} catch (error) {
-				response = await handleError(error, activeRequest);
+				response = await handleError(error, active.request);
 			}
 			try {
-				const onRes = await config?.onResponse?.(response, activeRequest);
+				const onRes = await config?.onResponse?.(response, active.request);
 				if (onRes instanceof Response) {
 					return onRes;
 				}
 				return response;
 			} catch (error) {
-				return await handleError(error, activeRequest);
+				return await handleError(error, active.request);
 			}
 		},
 		endpoints,
