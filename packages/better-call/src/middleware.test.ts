@@ -611,7 +611,7 @@ describe("phase", () => {
 		});
 	});
 
-	it("should not merge beforeValidate return values into ctx.context", async () => {
+	it("should merge beforeValidate return values into ctx.context", async () => {
 		const before = createMiddleware(
 			{ phase: "beforeValidate" },
 			async (ctx) => {
@@ -643,9 +643,9 @@ describe("phase", () => {
 			} as any,
 		});
 		expect(response).toMatchObject({
+			fromBefore: true,
 			fromAfter: true,
 		});
-		expect(response).not.toHaveProperty("fromBefore");
 	});
 
 	it("should run beforeValidate for HTTP JSON bodies", async () => {

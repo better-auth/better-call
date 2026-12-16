@@ -346,7 +346,7 @@ export const createInternalContext = async (
 
 	if (beforeValidate.length) {
 		const internalContext = createContext(context.body, context.query);
-		await applyMiddleware(internalContext, beforeValidate, false);
+		await applyMiddleware(internalContext, beforeValidate);
 		const { data, error } = await runValidation(options, {
 			...context,
 			body: internalContext.body,
@@ -357,7 +357,7 @@ export const createInternalContext = async (
 		}
 		internalContext.body = data.body;
 		internalContext.query = data.query;
-		await applyMiddleware(internalContext, afterValidate, true);
+		await applyMiddleware(internalContext, afterValidate);
 		return internalContext;
 	}
 
@@ -367,7 +367,7 @@ export const createInternalContext = async (
 	}
 	const internalContext = createContext(data.body, data.query);
 	//if context was shimmed through the input we want to apply it
-	await applyMiddleware(internalContext, options.use || [], true);
+	await applyMiddleware(internalContext, options.use || []);
 	return internalContext;
 };
 
@@ -385,7 +385,6 @@ async function applyMiddleware(
 		responseHeaders: Headers;
 	},
 	hooks: MiddlewareHandler[],
-	mergeContext: boolean,
 ) {
 	for (const middleware of hooks) {
 		const response = (await middleware({
@@ -396,7 +395,7 @@ async function applyMiddleware(
 			response?: any;
 			headers?: Headers;
 		};
-		if (mergeContext && response?.response) {
+		if (response?.response) {
 			Object.assign(internalContext.context, response.response);
 		}
 		/**
