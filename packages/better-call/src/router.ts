@@ -80,18 +80,15 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
-	 * Maximum request body size in bytes.
+	 * Limit how large a request body may be, in bytes.
 	 *
 	 * If omitted, bodies are not size-limited. Must be a positive integer
 	 * when set. An endpoint `maxBodyBytes` overrides this value.
-	 *
-	 * Requests over the limit return a 413 error. Has no effect when
+	 * Requests over the limit return 413. Has no effect when
 	 * `disableBody` is true.
 	 *
-	 * Parsed bodies are checked while reading, so the handler sees 413.
-	 * Unparsed stream bodies are capped as they are read: exceeding the
-	 * cap errors that stream with 413. Returning the stream as the HTTP
-	 * response commits the status before the cap can run.
+	 * Stream bodies are capped as they are read. Returning the stream
+	 * as the HTTP response commits the status before the cap can run.
 	 *
 	 * @example
 	 * ```ts

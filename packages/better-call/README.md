@@ -291,11 +291,11 @@ const uploadFile = createEndpoint("/upload", {
 
 #### Max Body Size
 
-Limit request body size with `maxBodyBytes` on the router or an endpoint. Endpoint configuration takes precedence.
+You can limit how large a request body may be with `maxBodyBytes` on the router or an endpoint. Endpoint configuration takes precedence.
 
-If omitted, bodies are not size-limited. When set, it must be a positive integer. Requests over the limit return `413 Payload Too Large`. The limit is not applied when `disableBody` is true.
+If you omit it, bodies are not size-limited. When set, it must be a positive integer. Requests over the limit return `413 Payload Too Large`. The limit is not applied when `disableBody` is true.
 
-Parsed bodies (JSON, form, text, octet-stream, pdf/image/video) are checked while reading, so the handler sees a 413. Unparsed stream bodies are capped as they are read: the handler receives a byte stream, and exceeding the cap errors that stream with 413. Returning the stream as the response commits the status before the cap can run.
+JSON, form, and other parsed types fail with 413 before the handler runs. Types that stay a `ReadableStream` are capped as they are read — if you return that stream as the response, the status is already committed and the client may see a 200 that later fails.
 
 **Router-level configuration:**
 
