@@ -344,30 +344,20 @@ export const createInternalContext = async (
 		},
 	});
 
-	if (beforeValidate.length) {
-		const internalContext = createContext(context.body, context.query);
-		await applyMiddleware(internalContext, beforeValidate);
-		const { data, error } = await runValidation(options, {
-			...context,
-			body: internalContext.body,
-			query: internalContext.query,
-		});
-		if (error) {
-			throw new ValidationError(error.message, error.issues);
-		}
-		internalContext.body = data.body;
-		internalContext.query = data.query;
-		await applyMiddleware(internalContext, afterValidate);
-		return internalContext;
-	}
-
-	const { data, error } = await runValidation(options, context);
+	const internalContext = createContext(context.body, context.query);
+	await applyMiddleware(internalContext, beforeValidate);
+	const { data, error } = await runValidation(options, {
+		...context,
+		body: internalContext.body,
+		query: internalContext.query,
+	});
 	if (error) {
 		throw new ValidationError(error.message, error.issues);
 	}
-	const internalContext = createContext(data.body, data.query);
+	internalContext.body = data.body;
+	internalContext.query = data.query;
 	//if context was shimmed through the input we want to apply it
-	await applyMiddleware(internalContext, options.use || []);
+	await applyMiddleware(internalContext, afterValidate);
 	return internalContext;
 };
 
