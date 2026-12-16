@@ -1,4 +1,5 @@
 import { APIError } from "./error";
+import { isAPIError } from "./utils";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
@@ -66,8 +67,17 @@ export async function parseBody(
 			if (!normalizedContentType) {
 				// Some runtimes give a request without content an empty stream instead of a null body.
 				const reader = request.body.getReader();
-				const first = await reader.read().catch(() => null);
-				reader.releaseLock();
+				let first: ReadableStreamReadResult<Uint8Array> | null;
+				try {
+					first = await reader.read();
+				} catch (error) {
+					if (isAPIError(error) && error.statusCode === 413) {
+						throw error;
+					}
+					first = null;
+				} finally {
+					reader.releaseLock();
+				}
 				if (first?.done) {
 					return undefined;
 				}
@@ -220,11 +230,11 @@ function writeCountedChunk(
 		bytes.set(chunk.subarray(0, n));
 		byob.respond(n);
 		if (n < chunk.byteLength) {
-			return copyOwnedBytes(chunk.subarray(n));
+			return chunk.subarray(n);
 		}
 		return undefined;
 	}
-	controller.enqueue(copyOwnedBytes(chunk) as Uint8Array<ArrayBuffer>);
+	controller.enqueue(chunk as Uint8Array<ArrayBuffer>);
 	return undefined;
 }
 
@@ -265,7 +275,7 @@ function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
 			if (rejectIfOver(result.value, fail)) {
 				return true;
 			}
-			pending = result.value;
+			pending = copyOwnedBytes(result.value);
 			return false;
 		}
 		return false;

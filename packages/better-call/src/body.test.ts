@@ -269,6 +269,18 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
+	it("returns 413 before 415 when an unknown-length body with no Content-Type exceeds the cap", async () => {
+		await expect(
+			parseBody(requestOf(streamOf(encoder.encode("abcdefghijk"))), {
+				allowedMediaTypes: ["application/json"],
+				maxBodyBytes: 10,
+			}),
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
+	});
+
 	it("returns 413 before 415 when Content-Length exceeds the cap", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
@@ -415,6 +427,34 @@ describe("maxBodyBytes", () => {
 		expect(await readByobText(body as ReadableStream<Uint8Array>, 1)).toBe(
 			"<xml/>",
 		);
+	});
+
+	it("copies a counted chunk a linear number of times for small BYOB reads", async () => {
+		const bytes = new Uint8Array(4096);
+		bytes.fill(97);
+		const set = Uint8Array.prototype.set;
+		let copied = 0;
+		const spy = vi
+			.spyOn(Uint8Array.prototype, "set")
+			.mockImplementation(function (this: Uint8Array, ...args) {
+				const source = args[0];
+				if (ArrayBuffer.isView(source) && source.byteLength > 1) {
+					copied += source.byteLength;
+				}
+				return set.apply(this, args as Parameters<typeof set>);
+			});
+		try {
+			const body = await parseBody(
+				requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
+				{ maxBodyBytes: bytes.byteLength },
+			);
+			expect(await readByobText(body as ReadableStream<Uint8Array>, 1)).toBe(
+				"a".repeat(bytes.byteLength),
+			);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(copied).toBeLessThanOrEqual(bytes.byteLength);
 	});
 
 	it("errors a BYOB read with 413 when the stream exceeds the cap", async () => {
