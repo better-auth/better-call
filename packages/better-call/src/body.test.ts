@@ -125,9 +125,17 @@ describe("parseBody", () => {
 	});
 
 	describe("allowedMediaTypes", () => {
-		it("does not reject an empty body with no Content-Type", async () => {
+		it("returns undefined for empty stream with no Content-Type (peek; no 415)", async () => {
 			await expect(
 				parseBody(requestOf(streamOf()), {
+					allowedMediaTypes: ["application/json"],
+				}),
+			).resolves.toBeUndefined();
+		});
+
+		it("returns undefined for empty stream with no Content-Type and Content-Length: 0 (peek; no 415)", async () => {
+			await expect(
+				parseBody(requestOf(streamOf(), { "Content-Length": "0" }), {
 					allowedMediaTypes: ["application/json"],
 				}),
 			).resolves.toBeUndefined();
