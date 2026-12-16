@@ -507,7 +507,7 @@ const createItem = createEndpoint("/item", {
 
 Endpoints can use middleware by passing the `use` option to the endpoint. To create a middleware, you can call `createMiddleware` and pass it a function or an options object and a handler function.
 
-If you return a context object from the middleware, it will be available in the endpoint context.
+If you return an object, it is merged into `ctx.context` and available in the endpoint handler.
 
 ```ts
 import { createMiddleware, createEndpoint } from "better-call";
@@ -524,6 +524,38 @@ const endpoint = createEndpoint("/", {
 }, async (ctx) => {
    // this will be the context object returned by the middleware with the name property
    ctx.context
+})
+```
+
+By default, middleware runs **after** the endpoint's body and query schemas. `ctx.body` is the validated value, which is what you want when the middleware needs that data or is only attaching extra context for the handler.
+
+Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example filling a missing field from another. Assign fields on `ctx.body` (or `ctx.query`) directly.
+
+You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withDb, defaultSlug]` still sets the slug first, then validates, then attaches the database. If every middleware uses the default, `use` is simply top to bottom.
+
+```ts
+const defaultSlug = createMiddleware(
+    { phase: "beforeValidate" },
+    async (ctx) => {
+        if (ctx.body && ctx.body.slug == null) {
+            ctx.body.slug = ctx.body.title
+        }
+    },
+)
+
+const withDb = createMiddleware(async () => {
+    return {
+        db: new Database()
+    }
+})
+
+const createPost = createEndpoint("/post", {
+    method: "POST",
+    body: z.object({ title: z.string(), slug: z.string().min(1) }),
+    use: [defaultSlug, withDb],
+}, async (ctx) => {
+    await ctx.context.db.save(ctx.body)
+    return ctx.body
 })
 ```
 

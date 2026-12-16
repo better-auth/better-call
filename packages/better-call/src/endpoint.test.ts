@@ -960,6 +960,43 @@ describe("creator", () => {
 			test: "payload",
 		});
 	});
+
+	it("should still run creator middleware after validation", async () => {
+		let seen: unknown;
+		const creator = createEndpoint.create({
+			use: [
+				createMiddleware(async (ctx) => {
+					seen = ctx.body;
+					return {
+						fromCreator: true,
+					};
+				}),
+			],
+		});
+		const endpoint = creator(
+			"/path",
+			{
+				method: "POST",
+				body: z.object({
+					name: z.string().transform((val) => `${val}-validated`),
+				}),
+			},
+			async (c) => {
+				return {
+					body: c.body,
+					context: c.context,
+				};
+			},
+		);
+		const response = await endpoint({
+			body: { name: "test" },
+		});
+		expect(seen).toEqual({ name: "test-validated" });
+		expect(response.body).toEqual({ name: "test-validated" });
+		expect(response.context).toMatchObject({
+			fromCreator: true,
+		});
+	});
 });
 
 describe("context parameter", () => {
