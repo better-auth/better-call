@@ -46,7 +46,7 @@ jobs:
             - name: Typecheck
               run: pnpm typecheck
 
-    test:
+    test-node:
         name: Test (${{ matrix.node-version }})
         runs-on: ubuntu-latest
         strategy:
@@ -68,3 +68,20 @@ jobs:
 
             - name: Test
               run: pnpm coverage
+
+    test:
+        if: always()
+        needs:
+            - lint
+            - test-node
+        runs-on: ubuntu-latest
+        steps:
+            - name: All required jobs passed
+              env:
+                  LINT: ${{ needs.lint.result }}
+                  TEST_NODE: ${{ needs.test-node.result }}
+              run: |
+                  if [ "$LINT" != success ] || [ "$TEST_NODE" != success ]; then
+                    echo "lint=$LINT test-node=$TEST_NODE"
+                    exit 1
+                  fi
