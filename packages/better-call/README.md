@@ -798,7 +798,7 @@ const createItem = createEndpoint("/item", {
 
 ### Endpoint Creator
 
-You can create an endpoint creator by calling `createEndpoint.create` that will let you apply set of middlewares to all the endpoints created by the creator. Those middlewares follow the same `phase` rules as `use` on a single endpoint: omit `phase` and they run after validation.
+You can create an endpoint creator by calling `createEndpoint.create` that will let you apply set of middlewares to all the endpoints created by the creator.
 
 ```ts
 const dbMiddleware = createMiddleware(async (ctx) => {
