@@ -529,9 +529,9 @@ const endpoint = createEndpoint("/", {
 
 By default, middleware runs **after** the endpoint's body and query schemas. `ctx.body` is the validated value, which is what you want when the middleware needs that data or is only attaching extra context for the handler.
 
-Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example filling a missing field from another. Assign fields on `ctx.body` (or `ctx.query`) directly. Returning `{ body: ... }` does not replace the request body; like any other returned object, it only shows up on `ctx.context`.
+Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example filling a missing field from another. Assign fields on `ctx.body` (or `ctx.query`) directly.
 
-`beforeValidate` runs for HTTP requests and for direct calls like `endpoint({ body })`. If nothing was sent, `ctx.body` may be `undefined` — don't assume it's an object. The handler still sees the validated body after the schema.
+`beforeValidate` runs for HTTP requests and for direct calls like `endpoint({ body })`.
 
 You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withDb, defaultSlug]` still sets the slug first, then validates, then attaches the database. If every middleware uses the default, `use` is simply top to bottom.
 

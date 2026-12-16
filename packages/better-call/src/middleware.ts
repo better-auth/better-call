@@ -25,13 +25,10 @@ export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {
 	 *
 	 * - `"afterValidate"` (default) — after those schemas. `ctx.body` is the
 	 *   validated value. Omit `phase` for the same timing.
-	 * - `"beforeValidate"` — before those schemas, with the parsed or
-	 *   directly provided body. Assign fields on `ctx.body` (or `ctx.query`)
-	 *   if the schema should see different input. `ctx.body` may be
-	 *   `undefined`.
+	 * - `"beforeValidate"` — before those schemas. Assign fields on
+	 *   `ctx.body` (or `ctx.query`) if the schema should see different input.
 	 *
-	 * In both cases, a returned object is merged into `ctx.context`.
-	 * Returning `{ body }` does not replace `ctx.body`.
+	 * A returned object is merged into `ctx.context` in both cases.
 	 *
 	 * If `use` mixes phases, `beforeValidate` middleware all run before the
 	 * schema, in the order they appear in `use`. The rest run after, also in
