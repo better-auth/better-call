@@ -20,19 +20,22 @@ export type MiddlewarePhase = "beforeValidate" | "afterValidate";
 
 export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {
 	/**
-	 * When this middleware runs relative to request validation.
+	 * When this middleware runs relative to the endpoint's body and query
+	 * schemas.
 	 *
-	 * - `"beforeValidate"` — after the body is parsed (or provided), before
-	 *   schema validation. Mutate `ctx.body` in place if you need to fill or
-	 *   canonicalize fields the schema would otherwise reject.
-	 * - `"afterValidate"` — after schema validation (default). Same timing as
-	 *   today's `use` list.
+	 * - `"afterValidate"` (default) — after those schemas. `ctx.body` is the
+	 *   validated value. Omit `phase` for the same timing.
+	 * - `"beforeValidate"` — before those schemas, with the parsed or
+	 *   directly provided body. Assign fields on `ctx.body` (or `ctx.query`)
+	 *   if the schema should see different input. `ctx.body` may be
+	 *   `undefined`.
 	 *
-	 * Default: `"afterValidate"`.
+	 * In both cases, a returned object is merged into `ctx.context`.
+	 * Returning `{ body }` does not replace `ctx.body`.
 	 *
-	 * The `use` array is not a global timeline when phases mix. Items in each
-	 * phase run in `use` array order. Arrays that only use the default phase
-	 * stay a single timeline.
+	 * If `use` mixes phases, `beforeValidate` middleware all run before the
+	 * schema, in the order they appear in `use`. The rest run after, also in
+	 * that order.
 	 */
 	phase?: MiddlewarePhase;
 }
@@ -63,17 +66,17 @@ export type MiddlewareContext<
 	/**
 	 * Body
 	 *
-	 * The body object will be the parsed JSON from the request. Default
-	 * (`afterValidate`) middleware sees it after the body schema is applied
-	 * when the endpoint defines one. `beforeValidate` middleware sees the
-	 * parsed or provided body before that schema runs.
+	 * After validation this is the schema output when the endpoint defines a
+	 * body schema. Before validation it is the parsed or directly provided
+	 * value, and it may be `undefined`.
 	 */
 	body: InferMiddlewareBody<Options>;
 	/**
 	 * Query
 	 *
-	 * The query object will be the parsed query string from the request
-	 * and validated against the query schema if it exists
+	 * After validation this is the schema output when the endpoint defines a
+	 * query schema. Before validation it is the parsed or directly provided
+	 * query.
 	 */
 	query: InferMiddlewareQuery<Options>;
 	/**

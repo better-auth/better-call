@@ -507,7 +507,7 @@ const createItem = createEndpoint("/item", {
 
 Endpoints can use middleware by passing the `use` option to the endpoint. To create a middleware, you can call `createMiddleware` and pass it a function or an options object and a handler function.
 
-If you return a context object from the middleware, it will be available in the endpoint context.
+If you return an object, it is merged into `ctx.context` and available in the endpoint handler. Throw `APIError` to stop the request.
 
 ```ts
 import { createMiddleware, createEndpoint } from "better-call";
@@ -527,22 +527,22 @@ const endpoint = createEndpoint("/", {
 })
 ```
 
-By default, `use` middleware runs **after** body and query schemas are validated (`afterValidate`). Set `phase: "beforeValidate"` on `createMiddleware` options to run after the body is parsed (or provided) and **before** validation. Mutate `ctx.body` in place to fill or canonicalize fields the schema would otherwise reject. Throw `APIError` to stop.
+By default, middleware runs **after** the endpoint's body and query schemas. `ctx.body` is the validated value, which is what you want for things like a session or a database handle.
 
-`createMiddleware` without `phase`, and plain `(ctx) => …` functions in `use`, keep today's timing. Returning a context object still merges into `ctx.context` for `afterValidate` only — `return { body }` is not a body rewrite.
+Set `phase: "beforeValidate"` when you need to change the incoming body or query **before** those schemas run — for example copying `displayUsername` onto `username`. Assign fields on `ctx.body` (or `ctx.query`) directly. Returning `{ body: ... }` does not replace the request body; like any other returned object, it only shows up on `ctx.context`.
 
-When the `use` list mixes phases, it is not a single timeline: all `beforeValidate` items run first (in `use` array order), then validation, then `afterValidate` items (in `use` array order). Arrays that only use the default phase stay a single timeline.
+`beforeValidate` runs for HTTP requests and for direct calls like `endpoint({ body })`. If nothing was sent, `ctx.body` may be `undefined` — don't assume it's an object. The handler still sees the validated body after the schema.
+
+If before-validate middleware throws, later middleware and the handler do not run.
+
+You can mix both in one `use` list. Middleware with `beforeValidate` always runs before the schema, in the order it appears in `use`. The rest always runs after the schema, also in that order. So `[withSession, fillUsername]` still fills the username first, then validates, then loads the session. If every middleware uses the default, `use` is simply top to bottom.
 
 ```ts
 const fillUsername = createMiddleware(
     { phase: "beforeValidate" },
     async (ctx) => {
-        const body = ctx.body
-        if (body && typeof body === "object" && !Array.isArray(body)) {
-            const rec = body as Record<string, unknown>
-            if (typeof rec.username !== "string" && typeof rec.displayUsername === "string") {
-                rec.username = rec.displayUsername
-            }
+        if (ctx.body && ctx.body.username == null) {
+            ctx.body.username = ctx.body.displayUsername
         }
     },
 )
@@ -556,7 +556,7 @@ const withSession = createMiddleware(async () => {
 const signUp = createEndpoint("/sign-up", {
     method: "POST",
     body: z.object({ email: z.email(), username: z.string().min(1) }),
-    use: [fillUsername /* before Zod */, withSession /* after Zod */],
+    use: [fillUsername, withSession],
 }, async (ctx) => {
     return {
         username: ctx.body.username,
@@ -804,7 +804,7 @@ const createItem = createEndpoint("/item", {
 
 ### Endpoint Creator
 
-You can create an endpoint creator by calling `createEndpoint.create` that will let you apply set of middlewares to all the endpoints created by the creator.
+You can create an endpoint creator by calling `createEndpoint.create` that will let you apply set of middlewares to all the endpoints created by the creator. Those middlewares follow the same `phase` rules as `use` on a single endpoint: omit `phase` and they run after validation.
 
 ```ts
 const dbMiddleware = createMiddleware(async (ctx) => {
