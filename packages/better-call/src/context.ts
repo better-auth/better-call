@@ -395,12 +395,12 @@ async function applyMiddleware(
 			response?: any;
 			headers?: Headers;
 		};
-		if (response?.response) {
+		if (response.response) {
 			Object.assign(internalContext.context, response.response);
 		}
 		/**
 		 * Apply headers from the middleware to the endpoint headers
 		 */
-		copyHeaders(internalContext.responseHeaders, response?.headers);
+		copyHeaders(internalContext.responseHeaders, response.headers);
 	}
 }

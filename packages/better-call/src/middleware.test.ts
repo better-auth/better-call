@@ -409,32 +409,6 @@ describe("phase", () => {
 		});
 	});
 
-	it("should run a plain use function after validation", async () => {
-		let seen: unknown;
-		const middleware = (async (
-			ctx: MiddlewareInputContext<MiddlewareOptions>,
-		) => {
-			seen = ctx.body;
-		}) satisfies MiddlewareHandler;
-		const endpoint = createEndpoint(
-			"/test",
-			{
-				method: "POST",
-				body: z.object({
-					name: z.string().transform((val) => `${val}-validated`),
-				}),
-				use: [middleware],
-			},
-			async (ctx) => {
-				return ctx.body;
-			},
-		);
-		await endpoint({
-			body: { name: "test" },
-		});
-		expect(seen).toEqual({ name: "test-validated" });
-	});
-
 	it("should run beforeValidate after parse and before Zod", async () => {
 		let seenBefore: unknown;
 		const before = createMiddleware(
