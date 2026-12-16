@@ -22,7 +22,7 @@
 		"dev": "tsdown --watch"
 	},
 	"devDependencies": {
-		"@types/body-parser": "^1.19.6",
+		"@types/body-parser": "^2.2.0",
 		"@types/express": "^5.0.6",
 		"@types/supertest": "^7.2.1",
 		"body-parser": "^2.4.0",
