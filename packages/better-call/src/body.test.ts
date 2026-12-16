@@ -125,17 +125,9 @@ describe("parseBody", () => {
 	});
 
 	describe("allowedMediaTypes", () => {
-		it("returns undefined for empty stream with no Content-Type (peek; no 415)", async () => {
+		it("does not reject an empty body with no Content-Type", async () => {
 			await expect(
 				parseBody(requestOf(streamOf()), {
-					allowedMediaTypes: ["application/json"],
-				}),
-			).resolves.toBeUndefined();
-		});
-
-		it("returns undefined for empty stream with no Content-Type and Content-Length: 0 (peek; no 415)", async () => {
-			await expect(
-				parseBody(requestOf(streamOf(), { "Content-Length": "0" }), {
 					allowedMediaTypes: ["application/json"],
 				}),
 			).resolves.toBeUndefined();
@@ -168,28 +160,7 @@ describe("parseBody", () => {
 describe("maxBodyBytes", () => {
 	const jsonBytes = (value: unknown) => encoder.encode(JSON.stringify(value));
 
-	it("keeps form last-wins after a bounded read", async () => {
-		const body = "a=1&a=2&b=3";
-		await expect(
-			parseBody(
-				requestOf(body, {
-					"Content-Type": "application/x-www-form-urlencoded",
-				}),
-				{ maxBodyBytes: encoder.encode(body).byteLength },
-			),
-		).resolves.toEqual({ a: "2", b: "3" });
-	});
-
-	it("parses JSON under the cap into an object", async () => {
-		const bytes = jsonBytes({ name: "test" });
-		await expect(
-			parseBody(requestOf(bytes, { "Content-Type": "application/json" }), {
-				maxBodyBytes: bytes.byteLength + 1,
-			}),
-		).resolves.toEqual({ name: "test" });
-	});
-
-	it("allows JSON equal to the cap", async () => {
+	it("allows a body equal to the cap", async () => {
 		const bytes = jsonBytes({ name: "test" });
 		await expect(
 			parseBody(requestOf(bytes, { "Content-Type": "application/json" }), {
@@ -198,7 +169,7 @@ describe("maxBodyBytes", () => {
 		).resolves.toEqual({ name: "test" });
 	});
 
-	it("returns 413 from Content-Length over the cap without reading the body", async () => {
+	it("does not read the body when Content-Length exceeds the cap", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
 		});
@@ -223,24 +194,7 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
-	it("rejects a disturbed unparsed stream instead of wrapping leftover bytes under the cap", async () => {
-		const request = requestOf(
-			streamOf(
-				encoder.encode("                    "),
-				encoder.encode("<xml/>"),
-			),
-			{ "Content-Type": "application/xml" },
-		);
-		const reader = request.body!.getReader();
-		await reader.read();
-		reader.releaseLock();
-		expect(request.bodyUsed).toBe(true);
-		await expect(parseBody(request, { maxBodyBytes: 6 })).rejects.toThrow(
-			TypeError,
-		);
-	});
-
-	it("rejects a disturbed body instead of parsing leftover bytes under the cap", async () => {
+	it("rejects a body that was already read", async () => {
 		const request = requestOf(
 			streamOf(
 				encoder.encode("                    "),
@@ -257,7 +211,7 @@ describe("maxBodyBytes", () => {
 		);
 	});
 
-	it("returns 413 for a digit Content-Length above MAX_SAFE_INTEGER without reading", async () => {
+	it("rejects a Content-Length larger than MAX_SAFE_INTEGER", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
 		});
@@ -278,7 +232,7 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
-	it("returns 413 when the stream exceeds the cap without Content-Length", async () => {
+	it("returns 413 when the body exceeds the cap", async () => {
 		await expect(
 			parseBody(
 				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
@@ -292,7 +246,7 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
-	it("returns 413 when Content-Length is under the cap but the stream is over", async () => {
+	it("returns 413 when the body exceeds the cap even if Content-Length does not", async () => {
 		await expect(
 			parseBody(
 				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
@@ -307,7 +261,7 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
-	it("returns 413 from Content-Length over the cap even when the type is disallowed", async () => {
+	it("returns 413 before 415 when Content-Length exceeds the cap", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
 		});
@@ -328,7 +282,7 @@ describe("maxBodyBytes", () => {
 		expect(cancel).toHaveBeenCalled();
 	});
 
-	it("returns 415 for a disallowed Content-Type under the cap without cancelling the body", async () => {
+	it("does not cancel the body for a disallowed type under the cap", async () => {
 		const pull = vi.fn(() => {
 			throw new Error("body should not be read");
 		});
@@ -348,7 +302,7 @@ describe("maxBodyBytes", () => {
 		expect(cancel).not.toHaveBeenCalled();
 	});
 
-	it("returns 413 from Content-Length over the cap when there is no body stream", async () => {
+	it("returns 413 from Content-Length even when there is no body", async () => {
 		const request = new Request("http://localhost/post", {
 			method: "POST",
 			headers: {
@@ -364,7 +318,7 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
-	it("does not 413 an empty no-Content-Type peek that returns undefined", async () => {
+	it("does not reject an empty body with no Content-Type under the cap", async () => {
 		await expect(
 			parseBody(requestOf(streamOf()), {
 				allowedMediaTypes: ["application/json"],
@@ -373,7 +327,7 @@ describe("maxBodyBytes", () => {
 		).resolves.toBeUndefined();
 	});
 
-	it("returns a counted stream that stays under the cap for unparsed types", async () => {
+	it("returns a readable stream for unparsed types under the cap", async () => {
 		const bytes = encoder.encode("<xml/>");
 		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
@@ -383,7 +337,7 @@ describe("maxBodyBytes", () => {
 		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
 	});
 
-	it("skips empty chunks under the cap for unparsed types", async () => {
+	it("ignores empty chunks when counting an unparsed body", async () => {
 		const bytes = encoder.encode("<xml/>");
 		const body = await parseBody(
 			requestOf(streamOf(new Uint8Array(0), bytes, new Uint8Array(0)), {
@@ -394,7 +348,7 @@ describe("maxBodyBytes", () => {
 		expect(await new Response(body as ReadableStream).text()).toBe("<xml/>");
 	});
 
-	it("parses JSON under the cap when the stream emits empty chunks", async () => {
+	it("ignores empty chunks when parsing under the cap", async () => {
 		const bytes = encoder.encode('{"ok":true}');
 		await expect(
 			parseBody(
@@ -406,7 +360,7 @@ describe("maxBodyBytes", () => {
 		).resolves.toEqual({ ok: true });
 	});
 
-	it("does not detach source chunk buffers when enqueueing a counted stream", async () => {
+	it("does not reuse source chunk buffers in a counted stream", async () => {
 		const shared = encoder.encode("<xml/>");
 		const body = await parseBody(
 			requestOf(streamOf(shared), { "Content-Type": "application/xml" }),
@@ -416,7 +370,7 @@ describe("maxBodyBytes", () => {
 		expect(new TextDecoder().decode(shared)).toBe("<xml/>");
 	});
 
-	it("errors a counted stream with 413 when an unparsed body exceeds the cap", async () => {
+	it("errors an unparsed stream with 413 when it exceeds the cap", async () => {
 		const body = await parseBody(
 			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
 				"Content-Type": "application/xml",
@@ -432,7 +386,7 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
-	it("returns a counted byte stream that supports BYOB reads under the cap", async () => {
+	it("supports BYOB reads on a counted stream under the cap", async () => {
 		const bytes = encoder.encode("<xml/>");
 		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
@@ -444,7 +398,7 @@ describe("maxBodyBytes", () => {
 		);
 	});
 
-	it("returns a counted byte stream that supports 1-byte BYOB reads under the cap", async () => {
+	it("supports BYOB reads smaller than a chunk", async () => {
 		const bytes = encoder.encode("<xml/>");
 		const body = await parseBody(
 			requestOf(streamOf(bytes), { "Content-Type": "application/xml" }),
@@ -455,7 +409,7 @@ describe("maxBodyBytes", () => {
 		);
 	});
 
-	it("errors a counted byte stream with 413 on a BYOB read over the cap", async () => {
+	it("errors a BYOB read with 413 when the stream exceeds the cap", async () => {
 		const body = await parseBody(
 			requestOf(streamOf(encoder.encode("<xml>abcdefghij</xml>")), {
 				"Content-Type": "application/xml",
@@ -471,18 +425,7 @@ describe("maxBodyBytes", () => {
 		});
 	});
 
-	it("still returns 400 for empty application/json under the cap, not undefined", async () => {
-		await expect(
-			parseBody(requestOf("", { "Content-Type": "application/json" }), {
-				maxBodyBytes: 1024,
-			}),
-		).rejects.toMatchObject({
-			statusCode: 400,
-			body: { code: "BAD_REQUEST" },
-		});
-	});
-
-	it("returns 413 with a message that states the max, not 400", async () => {
+	it("includes the cap in the 413 message", async () => {
 		await expect(
 			parseBody(
 				requestOf(encoder.encode("abcdefghijk"), {

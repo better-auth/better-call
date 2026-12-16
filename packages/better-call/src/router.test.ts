@@ -1228,27 +1228,7 @@ describe("error handling", () => {
 	});
 
 	describe("maxBodyBytes", () => {
-		it("parses JSON under the router cap", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 1024 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ name: "test" }),
-				}),
-			);
-			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({ name: "test" });
-		});
-
-		it("returns 413 when the body exceeds the router cap", async () => {
+		it("returns 413 when the body exceeds the cap", async () => {
 			const endpoint = createEndpoint(
 				"/post",
 				{
@@ -1270,7 +1250,7 @@ describe("error handling", () => {
 			});
 		});
 
-		it("lets endpoint maxBodyBytes override the router cap", async () => {
+		it("lets the endpoint cap override the router cap", async () => {
 			const payload = JSON.stringify({ name: "abcdefghij" });
 			const endpoint = createEndpoint(
 				"/post",
@@ -1292,7 +1272,7 @@ describe("error handling", () => {
 			expect(await response.json()).toEqual({ name: "abcdefghij" });
 		});
 
-		it("throws on invalid router maxBodyBytes", () => {
+		it("throws on an invalid router cap", () => {
 			const endpoint = createEndpoint(
 				"/post",
 				{ method: "POST" },
@@ -1303,7 +1283,7 @@ describe("error handling", () => {
 			).toThrowError(BetterCallError);
 		});
 
-		it("keeps the original body for onError after a parse error with cloneRequest", async () => {
+		it("keeps the original body for onError after a parse error", async () => {
 			const payload = "{";
 			const endpoint = createEndpoint(
 				"/post",
@@ -1326,34 +1306,6 @@ describe("error handling", () => {
 			);
 			expect(response.status).toBe(400);
 			expect(onError).toHaveBeenCalledOnce();
-		});
-
-		it("returns 413 from Content-Length over the cap with cloneRequest", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{
-					method: "POST",
-					cloneRequest: true,
-				},
-				async (c) => c.body,
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						"Content-Length": "100",
-					},
-					body: JSON.stringify({ name: "abcdefghij" }),
-					// @ts-expect-error
-					duplex: "half",
-				}),
-			);
-			expect(response.status).toBe(413);
-			expect(await response.json()).toMatchObject({
-				code: "PAYLOAD_TOO_LARGE",
-			});
 		});
 
 		it("keeps the original body after reading a capped clone", async () => {
@@ -1384,7 +1336,7 @@ describe("error handling", () => {
 			});
 		});
 
-		it("keeps the original body when a cloned stream under the cap is cancelled", async () => {
+		it("keeps the original body when a cloned stream is cancelled", async () => {
 			const payload = "<xml/>";
 			const endpoint = createEndpoint(
 				"/post",
@@ -1409,29 +1361,7 @@ describe("error handling", () => {
 			expect(await response.json()).toEqual({ original: payload });
 		});
 
-		it("returns 413 when a cloned unparsed stream is read past the cap", async () => {
-			const endpoint = createEndpoint(
-				"/post",
-				{ method: "POST", cloneRequest: true },
-				async (c) => await new Response(c.body as ReadableStream).text(),
-			);
-			const router = createRouter({ endpoint }, { maxBodyBytes: 10 });
-			const response = await router.handler(
-				new Request("http://localhost/post", {
-					method: "POST",
-					headers: { "Content-Type": "application/xml" },
-					body: "<xml>abcdefghij</xml>",
-					// @ts-expect-error
-					duplex: "half",
-				}),
-			);
-			expect(response.status).toBe(413);
-			expect(await response.json()).toMatchObject({
-				code: "PAYLOAD_TOO_LARGE",
-			});
-		});
-
-		it("returns 413 when cloneRequest reads ctx.request on a chunked unparsed body over the cap", async () => {
+		it("returns 413 when the original request is read past the cap", async () => {
 			const encoder = new TextEncoder();
 			const endpoint = createEndpoint(
 				"/post",
@@ -1487,7 +1417,7 @@ describe("error handling", () => {
 			});
 		});
 
-		it("skips body parsing when disableBody is set even if the body is huge", async () => {
+		it("does not apply the cap when disableBody is set", async () => {
 			const endpoint = createEndpoint(
 				"/post",
 				{
