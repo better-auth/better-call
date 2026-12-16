@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getRequest } from "./adapters/node/request";
-import type { Endpoint } from "./endpoint";
+import type { BodyParser, Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import { APIError, BetterCallError } from "./error";
 import { createMiddleware } from "./middleware";
@@ -1440,6 +1440,115 @@ describe("error handling", () => {
 			);
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({ hasBody: false });
+		});
+	});
+
+	describe("parsers", () => {
+		const parseUrlencodedRepeats: BodyParser = ({ text }) => {
+			const params = new URLSearchParams(text);
+			const result: Record<string, string | string[]> = {};
+			for (const key of new Set(params.keys())) {
+				const all = params.getAll(key);
+				result[key] = all.length > 1 ? all : all[0]!;
+			}
+			return result;
+		};
+
+		const formRequest = (path: string, body = "a=1&a=2&b=3") =>
+			new Request(`http://localhost${path}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+				},
+				body,
+			});
+
+		it("does not apply endpoint parsers to sibling routes", async () => {
+			const token = createEndpoint(
+				"/token",
+				{
+					method: "POST",
+					parsers: {
+						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+					},
+				},
+				async (c) => c.body,
+			);
+			const login = createEndpoint(
+				"/login",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const router = createRouter({ token, login });
+			const tokenResponse = await router.handler(formRequest("/token"));
+			const loginResponse = await router.handler(formRequest("/login"));
+			expect(tokenResponse.status).toBe(200);
+			expect(await tokenResponse.json()).toEqual({ a: ["1", "2"], b: "3" });
+			expect(loginResponse.status).toBe(200);
+			expect(await loginResponse.json()).toEqual({ a: "2", b: "3" });
+		});
+
+		it("overlays endpoint parsers on router parsers for the same type", async () => {
+			const inherited = createEndpoint(
+				"/inherited",
+				{ method: "POST" },
+				async (c) => c.body,
+			);
+			const overridden = createEndpoint(
+				"/overridden",
+				{
+					method: "POST",
+					parsers: {
+						"application/x-www-form-urlencoded": ({ text }) => ({
+							raw: text,
+						}),
+					},
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter(
+				{ inherited, overridden },
+				{
+					parsers: {
+						"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+					},
+				},
+			);
+			const inheritedResponse = await router.handler(formRequest("/inherited"));
+			const overriddenResponse = await router.handler(
+				formRequest("/overridden"),
+			);
+			expect(await inheritedResponse.json()).toEqual({
+				a: ["1", "2"],
+				b: "3",
+			});
+			expect(await overriddenResponse.json()).toEqual({ raw: "a=1&a=2&b=3" });
+		});
+
+		it("does not call parsers when disableBody is set", async () => {
+			const parser = vi.fn<BodyParser>(() => ({ parsed: true }));
+			const endpoint = createEndpoint(
+				"/post",
+				{
+					method: "POST",
+					disableBody: true,
+					parsers: {
+						"application/json": parser,
+					},
+				},
+				async (c) => ({ hasBody: c.body !== undefined }),
+			);
+			const router = createRouter({ endpoint });
+			const response = await router.handler(
+				new Request("http://localhost/post", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name: "test" }),
+				}),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ hasBody: false });
+			expect(parser).not.toHaveBeenCalled();
 		});
 	});
 });

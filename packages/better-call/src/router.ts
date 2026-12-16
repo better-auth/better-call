@@ -4,6 +4,7 @@ import {
 	findAllRoutes,
 	findRoute,
 } from "rou3";
+import type { BodyParser } from "./body";
 import { limitRequestBody, parseBody } from "./body";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
@@ -98,6 +99,18 @@ export interface RouterConfig {
 	 * ```
 	 */
 	maxBodyBytes?: number;
+	/**
+	 * Replace how this router parses specific Content-Types.
+	 *
+	 * Keys are media types without parameters. Each key replaces the
+	 * built-in parser for that type only. Endpoint `parsers` overlay
+	 * the same keys for that route. `*+json` types stay on the built-in
+	 * JSON parser unless that exact type is set.
+	 *
+	 * The return value is `ctx.body`. Do not read `request.body`.
+	 * Has no effect when `disableBody` is true.
+	 */
+	parsers?: Record<string, BodyParser>;
 	/**
 	 * Skip trailing slashes
 	 *
@@ -304,6 +317,10 @@ export const createRouter = <
 		const allowedMediaTypes =
 			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
 		const maxBodyBytes = handler.options.maxBodyBytes ?? config?.maxBodyBytes;
+		const parsers =
+			handler.options.parsers || config?.parsers
+				? { ...config?.parsers, ...handler.options.parsers }
+				: undefined;
 		let body: unknown;
 		if (handler.options.disableBody) {
 			body = undefined;
@@ -311,11 +328,15 @@ export const createRouter = <
 			const clone = request.clone();
 			request = limitRequestBody(request, maxBodyBytes);
 			active.request = request;
-			body = await parseBody(clone, { allowedMediaTypes, maxBodyBytes });
+			body = await parseBody(clone, {
+				allowedMediaTypes,
+				maxBodyBytes,
+				parsers,
+			});
 		} else {
 			request = limitRequestBody(request, maxBodyBytes);
 			active.request = request;
-			body = await parseBody(request, { allowedMediaTypes });
+			body = await parseBody(request, { allowedMediaTypes, parsers });
 		}
 		const context = {
 			path,

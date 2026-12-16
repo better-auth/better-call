@@ -205,6 +205,8 @@ By default, all media types are accepted, but only a handful of them have a buil
 - `application/stream` is parsed as [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 - Any other media type that is not recognized is returned as a [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
 
+See [`parsers`](#body-parsers) if you need a different shape for one of these types, or to parse a type that is not in this list.
+
 Similarly, returning a supported type from a handler will properly serialize it with the correct `Content-Type` as specified above.
 
 #### Allowed Media Types
@@ -213,7 +215,7 @@ You can restrict which media types (MIME types) are allowed for request bodies u
 
 When a request is made with a disallowed media type, the endpoint will return a `415 Unsupported Media Type` error.
 
-> *Note*: Please note that using this option won't add parsing support for new media types, it only restricts the media types that are already supported.
+> *Note*: Please note that using this option won't add parsing support for new media types. It only restricts which types may be parsed, including types you handle with [`parsers`](#body-parsers).
 
 **Router-level configuration:**
 
@@ -323,6 +325,31 @@ const createItem = createEndpoint("/item", {
         }
     }
 })
+```
+
+#### Body parsers
+
+Use `parsers` when a built-in type should produce a different `ctx.body`, or when you want to parse a type that has no builtin. You can set it on the router, an endpoint, or both. Endpoint entries apply to that route only; types you do not list keep the [built-in parser](#media-types).
+
+Keys are media types without parameters, so `application/json; charset=utf-8` matches `application/json`. A suffix like `application/scim+json` still uses the built-in JSON parser unless you add that exact type.
+
+The parser receives `{ request, contentType, text, bytes }` and its return value is `ctx.body`. The body has already been read, so do not read `request.body` again. `allowedMediaTypes` and `maxBodyBytes` still apply. `disableBody` skips parsing.
+
+```ts
+const token = createEndpoint("/token", {
+    method: "POST",
+    parsers: {
+        "application/x-www-form-urlencoded": ({ text }) => {
+            const params = new URLSearchParams(text)
+            const body: Record<string, string | string[]> = {}
+            for (const key of new Set(params.keys())) {
+                const all = params.getAll(key)
+                body[key] = all.length > 1 ? all : all[0]!
+            }
+            return body
+        },
+    },
+}, async (ctx) => ctx.body)
 ```
 
 #### Require Headers

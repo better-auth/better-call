@@ -3,9 +3,23 @@ import { isAPIError } from "./utils";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
+/**
+ * Parse a request body for a Content-Type registered in `parsers`.
+ *
+ * `contentType` has no parameters. `text` is UTF-8 of `bytes`.
+ * Do not read `request.body`.
+ */
+export type BodyParser = (input: {
+	request: Request;
+	contentType: string;
+	text: string;
+	bytes: Uint8Array;
+}) => unknown | Promise<unknown>;
+
 export type BodyOptions = {
 	allowedMediaTypes?: string[] | undefined;
 	maxBodyBytes?: number | undefined;
+	parsers?: Record<string, BodyParser> | undefined;
 };
 
 /**
@@ -42,11 +56,12 @@ export function limitRequestBody(request: Request, maxBodyBytes?: number) {
  */
 export async function parseBody(
 	request: Request,
-	{ allowedMediaTypes, maxBodyBytes }: BodyOptions = {},
+	{ allowedMediaTypes, maxBodyBytes, parsers }: BodyOptions = {},
 ) {
 	request = limitRequestBody(request, maxBodyBytes);
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
+	const mediaType = normalizedContentType.split(";")[0]!.trim();
 
 	if (!request.body) {
 		return undefined;
@@ -55,12 +70,8 @@ export async function parseBody(
 	// Validate content-type if allowedMediaTypes is provided
 	if (allowedMediaTypes && allowedMediaTypes.length > 0) {
 		const isAllowed = allowedMediaTypes.some((allowed) => {
-			// Normalize both content types for comparison
-			const normalizedContentTypeBase = normalizedContentType
-				.split(";")[0]!
-				.trim();
 			const normalizedAllowed = allowed.toLowerCase().trim();
-			return normalizedContentTypeBase === normalizedAllowed;
+			return mediaType === normalizedAllowed;
 		});
 
 		if (!isAllowed) {
@@ -91,6 +102,17 @@ export async function parseBody(
 				code: "UNSUPPORTED_MEDIA_TYPE",
 			});
 		}
+	}
+
+	const parser = parserFor(parsers, mediaType);
+	if (parser) {
+		const bytes = await readBodyBytes(request);
+		return parser({
+			request,
+			contentType: mediaType,
+			text: new TextDecoder().decode(bytes),
+			bytes,
+		});
 	}
 
 	const isJson = jsonContentTypeRegex.test(normalizedContentType);
@@ -169,6 +191,25 @@ export async function parseBody(
 	}
 
 	return await source.text();
+}
+
+function parserFor(
+	parsers: Record<string, BodyParser> | undefined,
+	mediaType: string,
+): BodyParser | undefined {
+	if (!parsers || !Object.hasOwn(parsers, mediaType)) {
+		return undefined;
+	}
+	return parsers[mediaType];
+}
+
+async function readBodyBytes(request: Request) {
+	if (request.bodyUsed) {
+		throw new TypeError(
+			"Failed to read request body: body stream already read",
+		);
+	}
+	return new Uint8Array(await request.arrayBuffer());
 }
 
 function payloadTooLarge(maxBodyBytes: number) {

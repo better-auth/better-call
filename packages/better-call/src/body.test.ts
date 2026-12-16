@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BodyParser } from "./body";
 import { parseBody } from "./body";
 
 const encoder = new TextEncoder();
@@ -487,6 +488,118 @@ describe("maxBodyBytes", () => {
 				code: "PAYLOAD_TOO_LARGE",
 				message: expect.stringContaining("10"),
 			},
+		});
+	});
+});
+
+const parseUrlencodedRepeats: BodyParser = ({ text }) => {
+	const params = new URLSearchParams(text);
+	const result: Record<string, string | string[]> = {};
+	for (const key of new Set(params.keys())) {
+		const all = params.getAll(key);
+		result[key] = all.length > 1 ? all : all[0]!;
+	}
+	return result;
+};
+
+describe("parsers", () => {
+	it("overrides only the listed types", async () => {
+		const parsers = {
+			"application/x-www-form-urlencoded": parseUrlencodedRepeats,
+		};
+		await expect(
+			parseBody(
+				requestOf("a=1&a=2&b=3", {
+					"Content-Type": "application/x-www-form-urlencoded",
+				}),
+				{ parsers },
+			),
+		).resolves.toEqual({ a: ["1", "2"], b: "3" });
+		await expect(
+			parseBody(
+				requestOf(JSON.stringify({ name: "test" }), {
+					"Content-Type": "application/json",
+				}),
+				{ parsers },
+			),
+		).resolves.toEqual({ name: "test" });
+	});
+
+	it("matches a parser key ignoring content-type parameters", async () => {
+		const parser = vi.fn<BodyParser>(({ text }) => ({ raw: text }));
+		await expect(
+			parseBody(
+				requestOf('{"name":"test"}', {
+					"Content-Type": "application/json; charset=utf-8",
+				}),
+				{ parsers: { "application/json": parser } },
+			),
+		).resolves.toEqual({ raw: '{"name":"test"}' });
+		expect(parser).toHaveBeenCalledOnce();
+		expect(parser.mock.calls[0]?.[0].contentType).toBe("application/json");
+	});
+
+	it("does not apply a type parser to a structured suffix of that type", async () => {
+		const parser = vi.fn<BodyParser>(() => {
+			throw new Error("json parser should not run for a structured suffix");
+		});
+		await expect(
+			parseBody(
+				requestOf(JSON.stringify({ name: "test" }), {
+					"Content-Type": "application/scim+json",
+				}),
+				{ parsers: { "application/json": parser } },
+			),
+		).resolves.toEqual({ name: "test" });
+		expect(parser).not.toHaveBeenCalled();
+	});
+
+	it("does not invoke the parser when the body exceeds the cap", async () => {
+		const parser = vi.fn<BodyParser>(() => ({}));
+		await expect(
+			parseBody(
+				requestOf(streamOf(encoder.encode('{"name":"abcdefghij"}')), {
+					"Content-Type": "application/json",
+				}),
+				{
+					maxBodyBytes: 10,
+					parsers: { "application/json": parser },
+				},
+			),
+		).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
+		expect(parser).not.toHaveBeenCalled();
+	});
+
+	it("does not invoke the parser for a disallowed type", async () => {
+		const parser = vi.fn<BodyParser>(() => ({}));
+		await expect(
+			parseBody(requestOf("plain", { "Content-Type": "text/plain" }), {
+				allowedMediaTypes: ["application/json"],
+				parsers: { "text/plain": parser },
+			}),
+		).rejects.toMatchObject({
+			statusCode: 415,
+			body: { code: "UNSUPPORTED_MEDIA_TYPE" },
+		});
+		expect(parser).not.toHaveBeenCalled();
+	});
+
+	it("passes decoded text and raw bytes to the parser", async () => {
+		const payload = '{"ok":true}';
+		const parser = vi.fn<BodyParser>(({ text, bytes }) => ({
+			text,
+			byteLength: bytes.byteLength,
+		}));
+		await expect(
+			parseBody(requestOf(payload, { "Content-Type": "application/json" }), {
+				parsers: { "application/json": parser },
+			}),
+		).resolves.toEqual({
+			text: payload,
+			byteLength: encoder.encode(payload).byteLength,
 		});
 	});
 });
