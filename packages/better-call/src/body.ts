@@ -5,17 +5,12 @@ const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 export type BodyOptions = {
 	allowedMediaTypes?: string[] | undefined;
 	maxBodyBytes?: number | undefined;
-	onLimit?: (() => void) | undefined;
 };
 
 /**
  * Apply `maxBodyBytes` to a request body. No-op when the cap is unset.
  */
-export function limitRequestBody(
-	request: Request,
-	maxBodyBytes?: number,
-	onLimit?: () => void,
-) {
+export function limitRequestBody(request: Request, maxBodyBytes?: number) {
 	if (maxBodyBytes === undefined) {
 		return request;
 	}
@@ -23,7 +18,6 @@ export function limitRequestBody(
 		contentLengthExceedsMax(request.headers.get("content-length"), maxBodyBytes)
 	) {
 		cancelBody(request.body);
-		onLimit?.();
 		throw payloadTooLarge(maxBodyBytes);
 	}
 	if (!request.body) {
@@ -35,7 +29,7 @@ export function limitRequestBody(
 		);
 	}
 	return new Request(request, {
-		body: constrainCountedStream(request.body, maxBodyBytes, onLimit),
+		body: constrainCountedStream(request.body, maxBodyBytes),
 		// @ts-expect-error duplex is required for stream bodies in Node
 		duplex: "half",
 	});
@@ -47,9 +41,9 @@ export function limitRequestBody(
  */
 export async function parseBody(
 	request: Request,
-	{ allowedMediaTypes, maxBodyBytes, onLimit }: BodyOptions = {},
+	{ allowedMediaTypes, maxBodyBytes }: BodyOptions = {},
 ) {
-	request = limitRequestBody(request, maxBodyBytes, onLimit);
+	request = limitRequestBody(request, maxBodyBytes);
 	const contentType = request.headers.get("content-type") || "";
 	const normalizedContentType = contentType.toLowerCase();
 
@@ -234,11 +228,7 @@ function writeCountedChunk(
 	return undefined;
 }
 
-function constrainCountedStream(
-	body: ReadableStream,
-	maxBodyBytes: number,
-	onLimit?: () => void,
-) {
+function constrainCountedStream(body: ReadableStream, maxBodyBytes: number) {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 	let pending: Uint8Array | undefined;
 	let sourceDone = false;
@@ -249,7 +239,6 @@ function constrainCountedStream(
 			return false;
 		}
 		void reader?.cancel().catch(() => {});
-		onLimit?.();
 		fail(payloadTooLarge(maxBodyBytes));
 		return true;
 	};
