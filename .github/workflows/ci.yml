@@ -15,7 +15,7 @@ permissions:
     contents: read
 
 jobs:
-    test:
+    lint:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,7 +27,7 @@ jobs:
 
             - name: Build
               run: pnpm build
-            
+
             - name: Lint
               run: pnpm lint
 
@@ -42,9 +42,29 @@ jobs:
 
             - name: Lint spell
               run: pnpm lint:spell
-            
-            - name: Test
-              run: pnpm coverage
 
             - name: Typecheck
               run: pnpm typecheck
+
+    test:
+        name: Test (${{ matrix.node-version }})
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                node-version: [22.x, 24.x, 26.x]
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                    fetch-depth: 0
+                    persist-credentials: false
+
+            - uses: better-auth/shared-workflows/.github/actions/setup-pnpm@93cb569f835297529614ed443414b4a372d2dd7b
+              with:
+                    node-version: ${{ matrix.node-version }}
+
+            - name: Build
+              run: pnpm build
+
+            - name: Test
+              run: pnpm coverage
