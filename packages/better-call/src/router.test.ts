@@ -1732,4 +1732,117 @@ describe("routerContext", () => {
 		expect(await (await request()).json()).toEqual({ db: "db", user: null });
 		expect(routerContext).toEqual({ db: "db" });
 	});
+
+	describe("bodyLimit", () => {
+		const echo = createEndpoint(
+			"/echo",
+			{
+				method: "POST",
+				body: z.object({ name: z.string() }),
+			},
+			async (c) => c.body,
+		);
+		const post = (name: string) =>
+			new Request("http://localhost/echo", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name }),
+			});
+
+		it("answers 413 when the body is over the router limit", async () => {
+			const router = createRouter({ echo }, { bodyLimit: 16 });
+			const response = await router.handler(post("x".repeat(32)));
+			expect(response.status).toBe(413);
+			await expect(response.json()).resolves.toMatchObject({
+				code: "PAYLOAD_TOO_LARGE",
+			});
+			expect((await router.handler(post("ok"))).status).toBe(200);
+		});
+
+		it("lets an endpoint limit override the router limit", async () => {
+			const roomy = createEndpoint(
+				"/echo",
+				{
+					method: "POST",
+					bodyLimit: Number.POSITIVE_INFINITY,
+					body: z.object({ name: z.string() }),
+				},
+				async (c) => c.body,
+			);
+			const router = createRouter({ roomy }, { bodyLimit: 16 });
+			const response = await router.handler(post("x".repeat(32)));
+			expect(response.status).toBe(200);
+			await expect(response.json()).resolves.toEqual({ name: "x".repeat(32) });
+		});
+
+		it("caps the request a handler reads itself", async () => {
+			const raw = createEndpoint(
+				"/echo",
+				{
+					method: "POST",
+					disableBody: true,
+				},
+				async (c) => {
+					await c.request!.text();
+					return { read: true };
+				},
+			);
+			const router = createRouter({ raw }, { bodyLimit: 16 });
+			const response = await router.handler(post("x".repeat(32)));
+			expect(response.status).toBe(413);
+		});
+
+		it("leaves a body that onRequest already read to the handler", async () => {
+			const raw = createEndpoint(
+				"/echo",
+				{
+					method: "POST",
+					disableBody: true,
+				},
+				async (c) => ({ bodyUsed: c.request!.bodyUsed }),
+			);
+			const router = createRouter(
+				{ raw },
+				{
+					bodyLimit: 16,
+					async onRequest(request) {
+						await request.text();
+					},
+				},
+			);
+			const response = await router.handler(post("ok"));
+			expect(response.status).toBe(200);
+			await expect(response.json()).resolves.toEqual({ bodyUsed: true });
+		});
+
+		it("gives onResponse the same capped request the handler saw", async () => {
+			const raw = createEndpoint(
+				"/echo",
+				{
+					method: "POST",
+					disableBody: true,
+				},
+				async () => ({ ok: true }),
+			);
+			let audited: string | undefined;
+			const router = createRouter(
+				{ raw },
+				{
+					bodyLimit: 1024,
+					async onResponse(_response, request) {
+						audited = await request.text();
+					},
+				},
+			);
+			const response = await router.handler(post("ok"));
+			expect(response.status).toBe(200);
+			expect(audited).toBe(JSON.stringify({ name: "ok" }));
+		});
+
+		it("rejects a negative limit when the router is created", () => {
+			expect(() => createRouter({ echo }, { bodyLimit: -1 })).toThrow(
+				"bodyLimit must be a non-negative number",
+			);
+		});
+	});
 });

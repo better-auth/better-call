@@ -1,10 +1,57 @@
-import { APIError } from "./error";
+import { APIError, BetterCallError } from "./error";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 export type BodyOptions = {
 	allowedMediaTypes?: string[] | undefined;
 };
+
+export function assertBodyLimit(bodyLimit: number | undefined) {
+	if (bodyLimit === undefined) {
+		return;
+	}
+	if (typeof bodyLimit === "number" && bodyLimit >= 0) {
+		return;
+	}
+	throw new BetterCallError("bodyLimit must be a non-negative number");
+}
+
+/**
+ * Cap a request body at `bodyLimit` bytes, by Content-Length up front and by
+ * counting the bytes read, so parsers and handlers that read the stream share
+ * the same cap.
+ */
+export function limitBody(request: Request, bodyLimit: number | undefined) {
+	if (bodyLimit === undefined || !request.body || request.bodyUsed) {
+		return request;
+	}
+	if (Number(request.headers.get("content-length")) > bodyLimit) {
+		void request.body.cancel().catch(() => {});
+		throw contentTooLarge(bodyLimit);
+	}
+	let received = 0;
+	const body = request.body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				received += chunk.byteLength;
+				if (received > bodyLimit) {
+					controller.error(contentTooLarge(bodyLimit));
+					return;
+				}
+				controller.enqueue(chunk);
+			},
+		}),
+	);
+	// @ts-expect-error duplex is required for a stream body
+	return new Request(request, { body, duplex: "half" });
+}
+
+function contentTooLarge(bodyLimit: number) {
+	return new APIError(413, {
+		message: `Request body is larger than ${bodyLimit} bytes`,
+		code: "PAYLOAD_TOO_LARGE",
+	});
+}
 
 /**
  * Interpret a request body by Content-Type.

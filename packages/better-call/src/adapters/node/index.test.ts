@@ -1,6 +1,7 @@
-import type { Agent, Server } from "node:http";
-import { createServer, request as httpRequest } from "node:http";
+import type { Server } from "node:http";
+import { Agent, createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
 import express from "express";
 import supertest from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -179,6 +180,60 @@ describe("toNodeHandler on a plain node:http server", () => {
 		expect(JSON.parse(res.body).url).toMatch(/^https:\/\//);
 		expect((await request(port)).status).toBe(200);
 		expect(unhandled).not.toHaveBeenCalled();
+	});
+
+	it("answers 413 to an over-limit chunked body and keeps the connection", async () => {
+		const upload = createEndpoint("/upload", { method: "POST" }, async () => ({
+			ok: true,
+		}));
+		const router = createRouter({ ok, upload }, { bodyLimit: 16 });
+		const port = await listen(toNodeHandler(router.handler));
+		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+
+		const failed = await request(port, {
+			method: "POST",
+			path: "/upload",
+			headers: { "content-type": "application/json" },
+			body: "x".repeat(1024 * 1024),
+			agent,
+		});
+		expect(failed.status).toBe(413);
+		expect(JSON.parse(failed.body)).toMatchObject({
+			code: "PAYLOAD_TOO_LARGE",
+		});
+		expect((await request(port, { agent })).status).toBe(200);
+		agent.destroy();
+	});
+
+	it("closes the connection soon after a 413 when the client keeps sending", async () => {
+		const upload = createEndpoint("/upload", { method: "POST" }, async () => ({
+			ok: true,
+		}));
+		const router = createRouter({ upload }, { bodyLimit: 16 });
+		const port = await listen(toNodeHandler(router.handler));
+		const socket = connect(port, "127.0.0.1");
+		socket.setEncoding("utf8");
+		socket.on("error", () => {});
+		let response = "";
+		let respondedAt = 0;
+		socket.on("data", (chunk) => {
+			respondedAt ||= Date.now();
+			response += chunk;
+		});
+		const closed = new Promise<number>((resolve) =>
+			socket.on("close", () => resolve(Date.now())),
+		);
+
+		socket.write(
+			"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+		);
+		socket.write(`40\r\n${"x".repeat(64)}\r\n`);
+		const drip = setInterval(() => socket.write("1\r\nx\r\n"), 50);
+		const closedAt = await closed;
+		clearInterval(drip);
+
+		expect(response).toMatch(/^HTTP\/1\.1 413/);
+		expect(closedAt - respondedAt).toBeLessThan(2000);
 	});
 
 	it("destroys the response without ERR_HTTP_HEADERS_SENT if a failure happens after headers were sent", async () => {

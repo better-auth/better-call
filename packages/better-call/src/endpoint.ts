@@ -1,3 +1,4 @@
+import { assertBodyLimit } from "./body";
 import type {
 	InferBody,
 	InferHeaders,
@@ -44,6 +45,11 @@ export interface EndpointBaseOptions {
 	 * If true the body will be undefined
 	 */
 	disableBody?: boolean;
+	/**
+	 * Largest request body to accept, in bytes. Overrides the router
+	 * `bodyLimit`. Set `Infinity` to lift a router limit for this endpoint.
+	 */
+	bodyLimit?: number;
 	/**
 	 * Endpoint metadata
 	 */
@@ -572,6 +578,7 @@ export function createEndpoint<
 	if (path && /\/{2,}/.test(path)) {
 		throw new BetterCallError("Path cannot contain consecutive slashes");
 	}
+	assertBodyLimit(options.bodyLimit);
 	type Context = InputContext<Path, Options>;
 
 	type ResultType<

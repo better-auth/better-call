@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { parseBody } from "./body";
+import { describe, expect, it, vi } from "vitest";
+import { limitBody, parseBody } from "./body";
 
 const encoder = new TextEncoder();
 
@@ -135,6 +135,56 @@ describe("parseBody", () => {
 				statusCode: 415,
 				body: { code: "UNSUPPORTED_MEDIA_TYPE" },
 			});
+		});
+	});
+});
+
+describe("limitBody", () => {
+	it("rejects by Content-Length and cancels the unread body", async () => {
+		const pull = vi.fn();
+		const cancel = vi.fn();
+		const request = requestOf(new ReadableStream({ pull, cancel }), {
+			"Content-Type": "application/json",
+			"Content-Length": "17",
+		});
+		expect(() => limitBody(request, 16)).toThrow(
+			expect.objectContaining({
+				statusCode: 413,
+				body: expect.objectContaining({ code: "PAYLOAD_TOO_LARGE" }),
+			}),
+		);
+		expect(pull).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalled();
+	});
+
+	it("rejects a body without Content-Length once it reads past the limit", async () => {
+		const request = requestOf(
+			streamOf(encoder.encode('{"a":'), encoder.encode('"0123456789"}')),
+			{ "Content-Type": "application/json" },
+		);
+		await expect(parseBody(limitBody(request, 16))).rejects.toMatchObject({
+			statusCode: 413,
+			body: { code: "PAYLOAD_TOO_LARGE" },
+		});
+	});
+
+	it("accepts a body exactly at the limit", async () => {
+		const body = '{"a":"012345678"}';
+		const request = requestOf(streamOf(encoder.encode(body)), {
+			"Content-Type": "application/json",
+		});
+		await expect(parseBody(limitBody(request, body.length))).resolves.toEqual({
+			a: "012345678",
+		});
+	});
+
+	it("caps a stream that is handed to the handler unparsed", async () => {
+		const request = requestOf(streamOf(encoder.encode("x".repeat(32))), {
+			"Content-Type": "application/xml",
+		});
+		const body = await parseBody(limitBody(request, 16));
+		await expect(new Response(body).text()).rejects.toMatchObject({
+			statusCode: 413,
 		});
 	});
 });
