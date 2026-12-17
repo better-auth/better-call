@@ -4,7 +4,7 @@ import {
 	findAllRoutes,
 	findRoute,
 } from "rou3";
-import { parseBody } from "./body";
+import { assertBodyLimit, limitBody, parseBody } from "./body";
 import type { Endpoint } from "./endpoint";
 import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
@@ -80,6 +80,21 @@ export interface RouterConfig {
 	 */
 	allowedMediaTypes?: string[];
 	/**
+	 * Largest request body to accept, in bytes. A larger body is rejected
+	 * with 413, whether a built-in parser or the handler reads it.
+	 *
+	 * An endpoint `bodyLimit` overrides this value. Unset by default.
+	 * `onRequest` runs before the limit applies.
+	 *
+	 * @example
+	 * ```ts
+	 * const router = createRouter(endpoints, {
+	 * 		bodyLimit: 1024 * 1024,
+	 * 	})
+	 * ```
+	 */
+	bodyLimit?: number;
+	/**
 	 * Skip trailing slashes
 	 *
 	 * @default false
@@ -136,6 +151,7 @@ export const createRouter = <
 	endpoints: E,
 	config?: Config,
 ) => {
+	assertBodyLimit(config?.bodyLimit);
 	if (!config?.openapi?.disabled) {
 		const openapi = {
 			path: "/api/reference",
@@ -225,7 +241,8 @@ export const createRouter = <
 		});
 	};
 
-	const processRequest = async (request: Request) => {
+	const processRequest = async (active: { request: Request }) => {
+		const { request } = active;
 		const url = new URL(request.url);
 		const pathname = url.pathname;
 		// Strip `basePath` only when it is a leading, "/"-boundary prefix of the
@@ -278,6 +295,11 @@ export const createRouter = <
 		});
 
 		const handler = route.data;
+		// Hooks receive this request too, so they see the same capped body.
+		active.request = limitBody(
+			request,
+			handler.options.bodyLimit ?? config?.bodyLimit,
+		);
 
 		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
 		const allowedMediaTypes =
@@ -287,11 +309,13 @@ export const createRouter = <
 			method: request.method as "GET",
 			headers: request.headers,
 			params: route.params ? { ...route.params } : {},
-			request: request,
+			request: active.request,
 			body: handler.options.disableBody
 				? undefined
 				: await parseBody(
-						handler.options.cloneRequest ? request.clone() : request,
+						handler.options.cloneRequest
+							? active.request.clone()
+							: active.request,
 						{ allowedMediaTypes },
 					),
 			query,
@@ -319,7 +343,7 @@ export const createRouter = <
 
 	return {
 		handler: async (request: Request) => {
-			let activeRequest = request;
+			const active = { request };
 			let response: Response;
 			try {
 				const onReq = await config?.onRequest?.(request);
@@ -327,20 +351,20 @@ export const createRouter = <
 					return onReq;
 				}
 				if (isRequest(onReq)) {
-					activeRequest = onReq;
+					active.request = onReq;
 				}
-				response = await processRequest(activeRequest);
+				response = await processRequest(active);
 			} catch (error) {
-				response = await handleError(error, activeRequest);
+				response = await handleError(error, active.request);
 			}
 			try {
-				const onRes = await config?.onResponse?.(response, activeRequest);
+				const onRes = await config?.onResponse?.(response, active.request);
 				if (onRes instanceof Response) {
 					return onRes;
 				}
 				return response;
 			} catch (error) {
-				return await handleError(error, activeRequest);
+				return await handleError(error, active.request);
 			}
 		},
 		endpoints,

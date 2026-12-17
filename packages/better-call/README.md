@@ -289,6 +289,20 @@ const uploadFile = createEndpoint("/upload", {
 
 > **Note:** The validation is case-insensitive and handles charset parameters automatically (e.g., `application/json; charset=utf-8` will match `application/json`).
 
+#### Body Limit
+
+Use `bodyLimit` on the router or an endpoint to cap how many bytes a request body may carry. Endpoint configuration takes precedence, and `Infinity` lifts a router limit for one endpoint. Bodies are not limited by default.
+
+A body over the limit is answered with `413`. A `Content-Length` over the limit is rejected before the body is read, and any other body is rejected once more bytes than the limit have been read. The limit also applies when the handler reads `ctx.request` itself. It applies once the request is routed, so `onRequest` sees the body before the limit, and endpoints called directly are not limited.
+
+```ts
+const router = createRouter({
+    createItem,
+}, {
+    bodyLimit: 1024 * 1024,
+})
+```
+
 #### Require Headers
 
 The `requireHeaders` option is used to require the request to have headers. If the request doesn't have headers, the endpoint will throw an error. This is only useful when you call the endpoint as a function.

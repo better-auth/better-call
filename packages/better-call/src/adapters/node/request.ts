@@ -95,6 +95,50 @@ const serializeParsedBody = (
 	return JSON.stringify(parsedBody);
 };
 
+const DRAIN_TIMEOUT_MS = 500;
+const MAX_DRAIN_BYTES = 64 * 1024 * 1024;
+const draining = new WeakSet<IncomingMessage>();
+
+/**
+ * Read and discard the rest of a request body once the response is sent,
+ * so a client still uploading can read the response, then close the
+ * connection after a short time or byte budget.
+ */
+export function drainRequest(req: IncomingMessage) {
+	if (req.complete || req.destroyed || draining.has(req)) {
+		return;
+	}
+	draining.add(req);
+	// HTTP/2 streams are multiplexed, so closing one cannot cut off the response.
+	if (req.httpVersionMajor >= 2) {
+		req.destroy();
+		return;
+	}
+	let received = 0;
+	const cleanup = () => {
+		clearTimeout(timer);
+		req.off("data", onData);
+		req.off("end", cleanup);
+		req.off("error", cleanup);
+	};
+	const close = () => {
+		cleanup();
+		req.socket.destroySoon();
+	};
+	const onData = (chunk: Uint8Array) => {
+		received += chunk.byteLength;
+		if (received > MAX_DRAIN_BYTES) {
+			close();
+		}
+	};
+	const timer = setTimeout(close, DRAIN_TIMEOUT_MS);
+	timer.unref();
+	req.on("data", onData);
+	req.on("end", cleanup);
+	req.on("error", cleanup);
+	req.resume();
+}
+
 function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 	const h = req.headers;
 
@@ -146,7 +190,7 @@ function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 			});
 
 			req.on("data", (chunk) => {
-				if (cancelled) return;
+				if (cancelled || draining.has(req)) return;
 
 				size += chunk.length;
 
@@ -175,9 +219,9 @@ function get_raw_body(req: IncomingMessage, body_size_limit?: number) {
 			req.resume();
 		},
 
-		cancel(reason) {
+		cancel() {
 			cancelled = true;
-			req.destroy(reason);
+			req.resume();
 		},
 	});
 }
