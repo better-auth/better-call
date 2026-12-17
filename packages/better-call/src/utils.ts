@@ -4,6 +4,31 @@ export function isAPIError(error: any): error is APIError {
 	return error instanceof APIError || error?.name === "APIError";
 }
 
+/**
+ * Collect query or form entries into an object. A repeated name keeps every
+ * value, in order, as an array.
+ */
+export function collectEntries<T>(entries: Iterable<[string, T]>) {
+	const result: Record<string, T | T[]> = {};
+	for (const [key, value] of entries) {
+		// Assigning "__proto__" would replace the object's prototype.
+		if (key === "__proto__") {
+			continue;
+		}
+		if (!Object.hasOwn(result, key)) {
+			result[key] = value;
+			continue;
+		}
+		const existing = result[key]!;
+		if (Array.isArray(existing)) {
+			existing.push(value);
+			continue;
+		}
+		result[key] = [existing, value];
+	}
+	return result;
+}
+
 export function tryDecode(str: string) {
 	try {
 		return str.includes("%") ? decodeURIComponent(str) : str;

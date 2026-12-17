@@ -10,7 +10,7 @@ import { createEndpoint } from "./endpoint";
 import type { MiddlewareHandler } from "./middleware";
 import { generator, getHTML } from "./openapi";
 import { toResponse } from "./to-response";
-import { isAPIError, isRequest } from "./utils";
+import { collectEntries, isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
 	/**
@@ -264,18 +264,7 @@ export const createRouter = <
 		if (!route?.data)
 			return new Response(null, { status: 404, statusText: "Not Found" });
 
-		const query: Record<string, string | string[]> = {};
-		url.searchParams.forEach((value, key) => {
-			if (key in query) {
-				if (Array.isArray(query[key])) {
-					(query[key] as string[]).push(value);
-				} else {
-					query[key] = [query[key] as string, value];
-				}
-			} else {
-				query[key] = value;
-			}
-		});
+		const query = collectEntries(url.searchParams);
 
 		const handler = route.data;
 
