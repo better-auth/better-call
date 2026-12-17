@@ -1,4 +1,5 @@
 import { APIError } from "./error";
+import { collectEntries } from "./utils";
 
 const jsonContentTypeRegex = /^application\/([a-z0-9.+-]*\+)?json/i;
 
@@ -68,21 +69,11 @@ export async function parseBody(
 	}
 
 	if (normalizedContentType.includes("application/x-www-form-urlencoded")) {
-		const formData = await request.formData();
-		const result: Record<string, string> = {};
-		formData.forEach((value, key) => {
-			result[key] = value.toString();
-		});
-		return result;
+		return collectEntries(new URLSearchParams(await request.text()));
 	}
 
 	if (normalizedContentType.includes("multipart/form-data")) {
-		const formData = await request.formData();
-		const result: Record<string, any> = {};
-		formData.forEach((value, key) => {
-			result[key] = value;
-		});
-		return result;
+		return collectEntries(await request.formData());
 	}
 
 	if (normalizedContentType.includes("text/plain")) {
