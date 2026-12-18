@@ -13,12 +13,6 @@ import { toResponse } from "./to-response";
 import { isAPIError, isRequest } from "./utils";
 
 export interface RouterConfig {
-	/**
-	 * When true, rethrows unhandled errors from `onRequest`, middleware,
-	 * endpoints, and `onResponse` instead of converting them into a `Response`.
-	 *
-	 * @default false
-	 */
 	throwError?: boolean;
 	basePath?: string;
 	routerMiddleware?: Array<{
@@ -32,33 +26,17 @@ export interface RouterConfig {
 	 */
 	routerContext?: Record<string, any>;
 	/**
-	 * A callback to run before returning a response.
-	 *
-	 * Runs for endpoint responses and for error responses produced from
-	 * `onRequest`, middleware, or endpoints. Skipped when `onRequest` returns
-	 * a `Response` directly. If `onResponse` throws, the error goes through
-	 * `onError` and default error handling without invoking `onResponse` again.
+	 * A callback to run before any response
 	 */
 	onResponse?: (response: Response, request: Request) => any | Promise<any>;
 	/**
-	 * A callback to run before routing a request.
-	 *
-	 * Returning a `Response` returns it immediately and skips routing and
-	 * `onResponse`. Returning a `Request` replaces the request passed
-	 * downstream. Throwing sends the error through `onError` and default error
-	 * handling, and the resulting error response passes through `onResponse`.
+	 * A callback to run before any request
 	 */
 	onRequest?: (request: Request) => any | Promise<any>;
 	/**
-	 * A callback to run when an error is thrown in `onRequest`, middleware,
-	 * an endpoint, or `onResponse`.
+	 * A callback to run when an error is thrown in the router or middleware.
 	 *
-	 * Returning a `Response` uses it as the HTTP response. Throwing an
-	 * `APIError` converts it to a `Response`; throwing any other error rejects
-	 * the handler. Returning `void` falls back to `throwError`, `APIError`
-	 * serialization, or an empty `500` response.
-	 *
-	 * @param error - the error that was thrown in the router, hooks, or middleware.
+	 * @param error - the error that was thrown in the router or middleware.
 	 * @returns a Response object that will be returned to the client.
 	 */
 	onError?: (
@@ -190,41 +168,6 @@ export const createRouter = <
 			? config.basePath.replace(/\/+$/, "")
 			: "";
 
-	const handleError = async (
-		error: unknown,
-		request: Request,
-	): Promise<Response> => {
-		if (config?.onError) {
-			try {
-				const errorResponse = await config.onError(error, request);
-
-				if (errorResponse instanceof Response) {
-					return toResponse(errorResponse);
-				}
-			} catch (error) {
-				if (isAPIError(error)) {
-					return toResponse(error);
-				}
-
-				throw error;
-			}
-		}
-
-		if (config?.throwError) {
-			throw error;
-		}
-
-		if (isAPIError(error)) {
-			return toResponse(error);
-		}
-
-		console.error(`# SERVER_ERROR: `, error);
-		return new Response(null, {
-			status: 500,
-			statusText: "Internal Server Error",
-		});
-	};
-
 	const processRequest = async (request: Request) => {
 		const url = new URL(request.url);
 		const pathname = url.pathname;
@@ -279,69 +222,90 @@ export const createRouter = <
 
 		const handler = route.data;
 
-		// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
-		const allowedMediaTypes =
-			handler.options.metadata?.allowedMediaTypes || config?.allowedMediaTypes;
-		const context = {
-			path,
-			method: request.method as "GET",
-			headers: request.headers,
-			params: route.params ? { ...route.params } : {},
-			request: request,
-			body: handler.options.disableBody
-				? undefined
-				: await parseBody(
-						handler.options.cloneRequest ? request.clone() : request,
-						{ allowedMediaTypes },
-					),
-			query,
-			_flag: "router" as const,
-			asResponse: true,
-			// Middleware results merge into this object, so each request needs its own copy.
-			context: { ...config?.routerContext },
-		};
-		const middlewareRoutes = findAllRoutes(middlewareRouter, "*", path);
-		if (middlewareRoutes?.length) {
-			for (const { data: middleware, params } of middlewareRoutes) {
-				const res = await (middleware as Endpoint)({
-					...context,
-					params: params ? { ...params } : {},
-					asResponse: false,
-				});
+		try {
+			// Determine which allowedMediaTypes to use: endpoint-level overrides router-level
+			const allowedMediaTypes =
+				handler.options.metadata?.allowedMediaTypes ||
+				config?.allowedMediaTypes;
+			const context = {
+				path,
+				method: request.method as "GET",
+				headers: request.headers,
+				params: route.params ? { ...route.params } : {},
+				request: request,
+				body: handler.options.disableBody
+					? undefined
+					: await parseBody(
+							handler.options.cloneRequest ? request.clone() : request,
+							{ allowedMediaTypes },
+						),
+				query,
+				_flag: "router" as const,
+				asResponse: true,
+				// Middleware results merge into this object, so each request needs its own copy.
+				context: { ...config?.routerContext },
+			};
+			const middlewareRoutes = findAllRoutes(middlewareRouter, "*", path);
+			if (middlewareRoutes?.length) {
+				for (const { data: middleware, params } of middlewareRoutes) {
+					const res = await (middleware as Endpoint)({
+						...context,
+						params: params ? { ...params } : {},
+						asResponse: false,
+					});
 
-				if (res instanceof Response) return res;
+					if (res instanceof Response) return res;
+				}
 			}
-		}
 
-		const response = (await handler(context)) as Response;
-		return response;
+			const response = (await handler(context)) as Response;
+			return response;
+		} catch (error) {
+			if (config?.onError) {
+				try {
+					const errorResponse = await config.onError(error, request);
+
+					if (errorResponse instanceof Response) {
+						return toResponse(errorResponse);
+					}
+				} catch (error) {
+					if (isAPIError(error)) {
+						return toResponse(error);
+					}
+
+					throw error;
+				}
+			}
+
+			if (config?.throwError) {
+				throw error;
+			}
+
+			if (isAPIError(error)) {
+				return toResponse(error);
+			}
+
+			console.error(`# SERVER_ERROR: `, error);
+			return new Response(null, {
+				status: 500,
+				statusText: "Internal Server Error",
+			});
+		}
 	};
 
 	return {
 		handler: async (request: Request) => {
-			let activeRequest = request;
-			let response: Response;
-			try {
-				const onReq = await config?.onRequest?.(request);
-				if (onReq instanceof Response) {
-					return onReq;
-				}
-				if (isRequest(onReq)) {
-					activeRequest = onReq;
-				}
-				response = await processRequest(activeRequest);
-			} catch (error) {
-				response = await handleError(error, activeRequest);
+			const onReq = await config?.onRequest?.(request);
+			if (onReq instanceof Response) {
+				return onReq;
 			}
-			try {
-				const onRes = await config?.onResponse?.(response, activeRequest);
-				if (onRes instanceof Response) {
-					return onRes;
-				}
-				return response;
-			} catch (error) {
-				return await handleError(error, activeRequest);
+			const req = isRequest(onReq) ? onReq : request;
+			const res = await processRequest(req);
+			const onRes = await config?.onResponse?.(res, req);
+			if (onRes instanceof Response) {
+				return onRes;
 			}
+			return res;
 		},
 		endpoints,
 	};
