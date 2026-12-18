@@ -626,22 +626,11 @@ const router = createRouter({
 
 **basePath**: The base path for the router. All paths will be relative to this path.
 
-**onRequest**: Runs before routing each request.
+**onError**: The router will call this function if an error occurs in the middleware or the endpoint. This function receives the error as a parameter and can return different types of values:
 
-- Returning a `Response` sends it immediately and skips both route handling and `onResponse`.
-- Returning a `Request` replaces the request passed to route handling, `onResponse`, and `onError`.
-- Throwing an error routes through `onError` and default error handling. Unless the error is rethrown, the resulting error response passes through `onResponse`.
-
-**onResponse**: Runs before returning a response for endpoint results and for error responses produced from `onRequest`, middleware, or endpoints.
-
-- Returning a `Response` replaces the outgoing response.
-- Throwing an error routes through `onError` and default error handling, and `onResponse` is not called again.
-
-**onError**: The router calls this function when an error is thrown in `onRequest`, middleware, an endpoint, or `onResponse`. This function receives the error and active `Request`, and can handle it in three ways:
-
-- If it returns a `Response` object, the router uses it as the HTTP response.
-- If it throws a new error, the router converts an `APIError` into a response and rethrows any other error.
-- If it returns nothing (`void`), the router proceeds with default error handling (checking `throwError`).
+- If it returns a `Response` object, the router will use it as the HTTP response.
+- If it throws a new error, the router will handle it based on its type (if it's an `APIError`, it will be converted to a response; otherwise, it will be re-thrown).
+- If it returns nothing (void), the router will proceed with default error handling (checking `throwError` setting).
 
 ```ts
 const router = createRouter({
@@ -661,13 +650,13 @@ const router = createRouter({
 });
 ```
 
-**throwError**: If `true`, the router rethrows errors from `onRequest`, middleware, endpoints, and `onResponse` instead of converting them into HTTP responses. If `false` (default), the router handles errors internally. This setting applies when:
+**throwError**: If true, the router will throw an error if an error occurs in the middleware or the endpoint. If false (default), the router will handle errors internally. This setting is still relevant even when `onError` is provided, as it determines the behavior when:
 
 1. No `onError` handler is provided, or
-2. The `onError` handler returns `void` (does not return a `Response` or throw an error).
+2. The `onError` handler returns void (doesn't return a Response or throw an error)
 
-- For `APIError` instances, the router converts them to their HTTP responses.
-- For other errors, the router logs `# SERVER_ERROR:` and returns an empty `500 Internal Server Error` response.
+- For `APIError` instances, it will convert them to appropriate HTTP responses.
+- For other errors, it will return a 500 Internal Server Error response.
 
 ```ts
 const router = createRouter({
