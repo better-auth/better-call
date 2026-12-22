@@ -16,7 +16,26 @@ import { kAPIErrorHeaderSymbol } from "./error";
 import type { Prettify } from "./helper";
 import { isAPIError } from "./utils";
 
-export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {}
+export type MiddlewarePhase = "beforeValidate" | "afterValidate";
+
+export interface MiddlewareOptions extends Omit<EndpointOptions, "method"> {
+	/**
+	 * When this middleware runs relative to the endpoint's body and query
+	 * schemas.
+	 *
+	 * - `"afterValidate"` (default) — after those schemas. `ctx.body` is the
+	 *   validated value. Omit `phase` for the same timing.
+	 * - `"beforeValidate"` — before those schemas. Assign fields on
+	 *   `ctx.body` (or `ctx.query`) if the schema should see different input.
+	 *
+	 * A returned object is merged into `ctx.context` in both cases.
+	 *
+	 * If `use` mixes phases, `beforeValidate` middleware all run before the
+	 * schema, in the order they appear in `use`. The rest run after, also in
+	 * that order.
+	 */
+	phase?: MiddlewarePhase;
+}
 
 export type MiddlewareResponse = null | void | undefined | Record<string, any>;
 
@@ -44,15 +63,17 @@ export type MiddlewareContext<
 	/**
 	 * Body
 	 *
-	 * The body object will be the parsed JSON from the request and validated
-	 * against the body schema if it exists
+	 * After validation this is the schema output when the endpoint defines a
+	 * body schema. Before validation it is the parsed or directly provided
+	 * value, and it may be `undefined`.
 	 */
 	body: InferMiddlewareBody<Options>;
 	/**
 	 * Query
 	 *
-	 * The query object will be the parsed query string from the request
-	 * and validated against the query schema if it exists
+	 * After validation this is the schema output when the endpoint defines a
+	 * query schema. Before validation it is the parsed or directly provided
+	 * query.
 	 */
 	query: InferMiddlewareQuery<Options>;
 	/**
