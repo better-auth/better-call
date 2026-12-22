@@ -364,6 +364,61 @@ describe("router", () => {
 		expect(response).toMatchObject({ name: ["hello", "world"] });
 	});
 
+	/**
+	 * @see https://www.rfc-editor.org/rfc/rfc8707#section-2
+	 */
+	it("should keep every value of a repeated form field in the body", async () => {
+		const endpoint = createEndpoint(
+			"/token",
+			{
+				method: "POST",
+				body: z.object({
+					grant_type: z.string(),
+					resource: z.array(z.string()),
+				}),
+			},
+			async (c) => {
+				return c.body;
+			},
+		);
+		const router = createRouter({
+			endpoint,
+		});
+		const request = new Request("http://localhost/token", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: "grant_type=client_credentials&resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example",
+		});
+		const response = await router.handler(request);
+		expect(response.status).toBe(200);
+		await expect(response.json()).resolves.toEqual({
+			grant_type: "client_credentials",
+			resource: ["https://a.example", "https://b.example"],
+		});
+	});
+
+	it("should keep query names that match Object.prototype members as values", async () => {
+		const endpoint = createEndpoint(
+			"/post",
+			{
+				method: "GET",
+			},
+			async (c) => {
+				return c.query;
+			},
+		);
+		const router = createRouter({
+			endpoint,
+		});
+		const request = new Request("http://localhost/post?toString=a&toString=b");
+		const response = await router.handler(request);
+		await expect(response.json()).resolves.toEqual({
+			toString: ["a", "b"],
+		});
+	});
+
 	it("should work with request with dynamic param", async () => {
 		const endpoint = createEndpoint(
 			"/post/:id",

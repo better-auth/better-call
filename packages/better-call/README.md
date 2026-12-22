@@ -198,7 +198,7 @@ const result = await itemEndpoint({ headers, method: "POST" })
 By default, all media types are accepted, but only a handful of them have a built-in support:
 
 - `application/json` and [custom json suffixes](https://datatracker.ietf.org/doc/html/rfc6839#section-3.1) are parsed as a JSON (plain) object
-- `application/x-www-form-urlencoded` and `multipart/form-data` are parsed as a [`FormData`](https://developer.mozilla.org/en-US/docs/Web/API/FormData) object
+- `application/x-www-form-urlencoded` and `multipart/form-data` are parsed as a plain object. A repeated name becomes an array of its values, the same as query parameters
 - `text/plain` is parsed as a plain string
 - `application/octet-stream` is parsed as an [`ArrayBuffer`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer)
 - `application/pdf`, `image/*` and `video/*` are parsed as [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob)

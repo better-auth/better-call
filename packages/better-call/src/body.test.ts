@@ -65,14 +65,53 @@ describe("parseBody", () => {
 		});
 	});
 
-	it("parses application/x-www-form-urlencoded with last-wins on repeated keys", async () => {
+	/**
+	 * @see https://url.spec.whatwg.org/#concept-urlencoded-parser
+	 */
+	it("keeps every value of a repeated name in application/x-www-form-urlencoded", async () => {
 		await expect(
 			parseBody(
 				requestOf("a=1&a=2&b=3", {
 					"Content-Type": "application/x-www-form-urlencoded",
 				}),
 			),
-		).resolves.toEqual({ a: "2", b: "3" });
+		).resolves.toEqual({ a: ["1", "2"], b: "3" });
+	});
+
+	/**
+	 * @see https://www.rfc-editor.org/rfc/rfc7578#section-5.2
+	 */
+	it("keeps every part of a repeated name in multipart/form-data", async () => {
+		const form = new FormData();
+		form.append("file", new File(["a"], "a.txt"));
+		form.append("file", new File(["b"], "b.txt"));
+		form.append("name", "test");
+		const body = await parseBody(requestOf(form));
+		expect(body).toMatchObject({ name: "test" });
+		expect(body.file.map((file: File) => file.name)).toEqual([
+			"a.txt",
+			"b.txt",
+		]);
+	});
+
+	it("drops a multipart part named __proto__ instead of replacing the prototype", async () => {
+		const form = new FormData();
+		form.append("__proto__", new File(["x"], "attacker.txt"));
+		form.append("a", "1");
+		const body = await parseBody(requestOf(form));
+		expect(Object.getPrototypeOf(body)).toBe(Object.prototype);
+		expect(body).toEqual({ a: "1" });
+		expect(body.name).toBeUndefined();
+	});
+
+	it("keeps form names that match Object.prototype members as values", async () => {
+		await expect(
+			parseBody(
+				requestOf("toString=a&toString=b&constructor=c", {
+					"Content-Type": "application/x-www-form-urlencoded",
+				}),
+			),
+		).resolves.toEqual({ toString: ["a", "b"], constructor: "c" });
 	});
 
 	it("parses allowed JSON into an object", async () => {
