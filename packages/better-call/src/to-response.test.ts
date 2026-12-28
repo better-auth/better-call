@@ -130,6 +130,58 @@ describe("toResponse", () => {
 			expect(response.headers.get("X-Error")).toBe("test");
 		});
 
+		it("should keep APIError headers when init.headers is an empty Headers object", () => {
+			const error = new APIError(
+				"TOO_MANY_REQUESTS",
+				{ message: "slow down" },
+				{
+					"Retry-After": "60",
+				},
+			);
+			const response = toResponse(error, { headers: new Headers() });
+			expect(response.status).toBe(429);
+			expect(response.headers.get("Retry-After")).toBe("60");
+		});
+
+		it("should merge APIError headers with init.headers, with init winning collisions", () => {
+			const error = new APIError("BAD_REQUEST", undefined, {
+				"X-Error": "from-error",
+				"X-Shared": "from-error",
+			});
+			const initHeaders = new Headers({
+				"X-Context": "from-init",
+				"X-Shared": "from-init",
+			});
+			const response = toResponse(error, { headers: initHeaders });
+			expect(response.headers.get("X-Error")).toBe("from-error");
+			expect(response.headers.get("X-Context")).toBe("from-init");
+			expect(response.headers.get("X-Shared")).toBe("from-init");
+		});
+
+		it("should not duplicate Set-Cookie when init.headers is the same object as the error", () => {
+			const headers = new Headers();
+			headers.append("set-cookie", "a=1; Path=/");
+			headers.set("location", "/");
+			const error = new APIError("FOUND", undefined, headers);
+			const response = toResponse(error, { headers });
+			expect(response.status).toBe(302);
+			expect(response.headers.get("location")).toBe("/");
+			expect(response.headers.getSetCookie()).toEqual(["a=1; Path=/"]);
+		});
+
+		it("should preserve Set-Cookie from both APIError and init.headers", () => {
+			const errorHeaders = new Headers();
+			errorHeaders.append("set-cookie", "a=1; Path=/");
+			const error = new APIError("BAD_REQUEST", undefined, errorHeaders);
+			const initHeaders = new Headers();
+			initHeaders.append("set-cookie", "b=2; Path=/");
+			const response = toResponse(error, { headers: initHeaders });
+			expect(response.headers.getSetCookie()).toEqual([
+				"a=1; Path=/",
+				"b=2; Path=/",
+			]);
+		});
+
 		it("should not serialize the APIError cause", async () => {
 			const error = new APIError("INTERNAL_SERVER_ERROR", {
 				message: "Failed to get session",
