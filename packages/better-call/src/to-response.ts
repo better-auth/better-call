@@ -187,10 +187,16 @@ export function toResponse(data?: any, init?: ResponseInit): Response {
 		});
 	}
 	if (isAPIError(data)) {
+		const headers = new Headers();
+		copyHeaders(headers, data.headers);
+		// Same object as data.headers for ctx.redirect; copying twice would duplicate Set-Cookie.
+		if (init?.headers !== data.headers) {
+			copyHeaders(headers, init?.headers);
+		}
 		return toResponse(data.body, {
 			status: init?.status ?? data.statusCode,
 			statusText: data.status.toString(),
-			headers: init?.headers || data.headers,
+			headers,
 		});
 	}
 	let body = data;

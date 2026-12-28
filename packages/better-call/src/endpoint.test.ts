@@ -802,6 +802,71 @@ describe("response", () => {
 			});
 		});
 
+		it("should return error Response with headers from ctx.error", async () => {
+			const endpoint = createEndpoint(
+				"/endpoint",
+				{
+					method: "POST",
+				},
+				async (c) => {
+					throw c.error(
+						"TOO_MANY_REQUESTS",
+						{ message: "slow down" },
+						{ "Retry-After": "60" },
+					);
+				},
+			);
+			const response = await endpoint({
+				asResponse: true,
+			});
+			expect(response.status).toBe(429);
+			expect(response.headers.get("Retry-After")).toBe("60");
+		});
+
+		it("should merge ctx.error headers with setHeader and setCookie", async () => {
+			const endpoint = createEndpoint(
+				"/endpoint",
+				{
+					method: "POST",
+				},
+				async (c) => {
+					c.setHeader("X-Custom", "1");
+					c.setCookie("sid", "abc");
+					throw c.error(
+						"TOO_MANY_REQUESTS",
+						{ message: "slow down" },
+						{ "Retry-After": "60" },
+					);
+				},
+			);
+			const response = await endpoint({
+				asResponse: true,
+			});
+			expect(response.status).toBe(429);
+			expect(response.headers.get("Retry-After")).toBe("60");
+			expect(response.headers.get("X-Custom")).toBe("1");
+			expect(response.headers.getSetCookie()).toEqual(["sid=abc"]);
+		});
+
+		it("should not duplicate cookies on redirect asResponse", async () => {
+			const endpoint = createEndpoint(
+				"/endpoint",
+				{
+					method: "POST",
+				},
+				async (c) => {
+					c.setCookie("sid", "abc");
+					return c.redirect("/");
+				},
+			);
+			const response = await endpoint({
+				asResponse: true,
+			});
+			expect(response.status).toBe(302);
+			expect(response.headers.get("location")).toBe("/");
+			expect(response.headers.getSetCookie()).toEqual(["sid=abc"]);
+		});
+
 		it("custom validation errors", async () => {
 			const endpoint = createEndpoint(
 				"/endpoint",
