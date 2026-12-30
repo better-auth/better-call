@@ -107,10 +107,35 @@ type TrailingWildcardKey<Path extends string> =
 		? Exclude<keyof InferRouteParams<Path>, keyof InferRouteParams<Prefix>>
 		: never;
 
+// rou3 infers `:name*` as a name and a wildcard, but it only sets the name.
+// The param is optional, like the one of `:name?`.
+type NormalizeModifier<Path extends string> =
+	Path extends `${infer Segment}/${infer Rest}`
+		? `${NormalizeModifier<Segment>}/${NormalizeModifier<Rest>}`
+		: Path extends `:${infer Name}*`
+			? `:${Name}?`
+			: Path;
+
+type RouteParamKey<Path extends string> = keyof InferRouteParams<
+	NormalizeModifier<Path>
+> &
+	string;
+
+// rou3 infers the modifier of `:name?` and `:name+` as part of the key
+type ParamName<Key extends string> = Key extends
+	| `${infer Name}?`
+	| `${infer Name}+`
+	? Name
+	: Key;
+
+type OptionalParamName<Path extends string> =
+	| TrailingWildcardKey<Path>
+	| ParamName<Extract<RouteParamKey<Path>, `${string}?`>>;
+
 type RouteParams<Path extends string> = {
-	[Key in keyof InferRouteParams<Path>]: Key extends TrailingWildcardKey<Path>
-		? InferRouteParams<Path>[Key] | undefined
-		: InferRouteParams<Path>[Key];
+	[Name in ParamName<RouteParamKey<Path>>]: Name extends OptionalParamName<Path>
+		? string | undefined
+		: string;
 };
 
 export type InferParam<Path extends string> = string extends Path

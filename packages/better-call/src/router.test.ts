@@ -444,6 +444,45 @@ describe("router", () => {
 		expect(matchedParams).toEqual({ "0": "document.txt" });
 	});
 
+	it("should provide params with a modifier by their name", async () => {
+		const optional = createEndpoint(
+			"/items/:id?",
+			{ method: "GET" },
+			async ({ params }) => {
+				const id: string | undefined = params.id;
+				return { id };
+			},
+		);
+		const repeated = createEndpoint(
+			"/files/:path+",
+			{ method: "GET" },
+			async ({ params }) => {
+				const path: string = params.path;
+				return { path };
+			},
+		);
+		const optionalRepeated = createEndpoint(
+			"/docs/:path*",
+			{ method: "GET" },
+			async ({ params }) => {
+				const path: string | undefined = params.path;
+				return { path };
+			},
+		);
+		const router = createRouter({ optional, repeated, optionalRepeated });
+		const get = async (path: string) => {
+			const response = await router.handler(
+				new Request(`http://localhost:3000${path}`),
+			);
+			return response.json();
+		};
+
+		expect(await get("/items")).toEqual({});
+		expect(await get("/items/42")).toEqual({ id: "42" });
+		expect(await get("/files/a/b")).toEqual({ path: "a/b" });
+		expect(await get("/docs")).toEqual({});
+		expect(await get("/docs/a/b")).toEqual({ path: "a/b" });
+	});
 	it("should return catch-all wildcard keys", async () => {
 		const unnamedEndpoint = createEndpoint(
 			"/unnamed/**",

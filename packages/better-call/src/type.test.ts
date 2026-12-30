@@ -63,6 +63,21 @@ describe("infer param", () => {
 			path: string;
 		}>();
 	});
+	it("params with a modifier", () => {
+		expectTypeOf<InferParam<"/items/:id?">>().toEqualTypeOf<{
+			id: string | undefined;
+		}>();
+		expectTypeOf<InferParam<"/files/:path+">>().toEqualTypeOf<{
+			path: string;
+		}>();
+		expectTypeOf<InferParam<"/files/:path*">>().toEqualTypeOf<{
+			path: string | undefined;
+		}>();
+		expectTypeOf<InferParam<"/user/:userId/files/:path*">>().toEqualTypeOf<{
+			userId: string;
+			path: string | undefined;
+		}>();
+	});
 	it("mixed params", () => {
 		expectTypeOf<InferParamPath<"/user/:userId/files/*">>().toEqualTypeOf<{
 			userId: string;
