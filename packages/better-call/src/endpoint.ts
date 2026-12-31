@@ -645,18 +645,18 @@ export function createEndpoint<
 				code: "VALIDATION_ERROR",
 			});
 		}
-		const response = await handler(internalContext as any).catch(async (e) => {
-			if (isAPIError(e)) {
-				const onAPIError = options.onAPIError;
-				if (onAPIError) {
-					await onAPIError(e);
-				}
-				if (context.asResponse) {
-					return e;
-				}
-			}
-			throw e;
-		});
+		let response: unknown;
+		// Not `.catch(async ...)`: rethrowing from an async callback can make
+		// Cloudflare Workers report an unhandled rejection, even when the caller
+		// catches the error.
+		try {
+			response = await handler(internalContext as any);
+		} catch (e) {
+			if (!isAPIError(e)) throw e;
+			await options.onAPIError?.(e);
+			if (!context.asResponse) throw e;
+			response = e;
+		}
 		const headers = internalContext.responseHeaders;
 		const status = internalContext.responseStatus;
 

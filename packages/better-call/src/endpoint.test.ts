@@ -1097,6 +1097,48 @@ describe("onAPIError", () => {
 		expect(error).toBeDefined();
 		expect(error?.status).toBe("UNAUTHORIZED");
 	});
+
+	it("handles an error thrown by a handler that is not async", async () => {
+		const errors: APIError[] = [];
+		const endpoint = createEndpoint(
+			"/path",
+			{
+				method: "POST",
+				onAPIError: (e) => {
+					errors.push(e);
+				},
+			},
+			(c) => {
+				throw c.error("UNAUTHORIZED");
+			},
+		);
+
+		await expect(endpoint()).rejects.toBeInstanceOf(APIError);
+		const response = await endpoint({ asResponse: true });
+
+		expect(response.status).toBe(401);
+		expect(errors).toHaveLength(2);
+	});
+
+	it("does not call onAPIError for other errors", async () => {
+		const error = new Error("other");
+		let called = false;
+		const endpoint = createEndpoint(
+			"/path",
+			{
+				method: "POST",
+				onAPIError: () => {
+					called = true;
+				},
+			},
+			async () => {
+				throw error;
+			},
+		);
+
+		await expect(endpoint({ asResponse: true })).rejects.toBe(error);
+		expect(called).toBe(false);
+	});
 });
 
 describe("responseHeaders", () => {
